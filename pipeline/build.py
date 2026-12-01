@@ -1,0 +1,594 @@
+"""看板数据管线：抓取 → 计算 → 生成 assets/js/live.js。
+
+用法（在项目根目录）：
+    uv run python pipeline/build.py            # 20 小时内抓过的数据直接用缓存
+    uv run python pipeline/build.py --refresh  # 全部重新抓取
+
+数据全部来自免费公开接口（经 AkShare 取新浪、腾讯、东方财富、中证指数公司的数据，
+以及 Hacker News 和几个公开 RSS）。口径见《看板修改方案》第三节：
+    - 自编篮子：等权，基日 2026-01-02 = 100，上市满 20 个交易日后纳入
+    - 事件回溯：超额收益 = 个股收益 − 基准收益；海外事件对 A 股和港股取下一交易日
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import inspect
+import json
+import pathlib
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+import warnings
+import xml.etree.ElementTree as ET
+
+import pandas as pd
+
+warnings.filterwarnings("ignore")
+import akshare as ak  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+HERE = ROOT / "pipeline"
+CACHE = HERE / "cache"
+CACHE.mkdir(exist_ok=True)
+
+START = "20231101"          # 最早的回溯事件是 2024-02，往前多留一段
+BASE = "2026-01-02"         # 指数基日
+TODAY = dt.date.today().strftime("%Y%m%d")
+PAUSE = 0.7                 # 每次请求后的停顿，避免触发限流
+ISSUES: list[str] = []      # 取数失败或降级的记录，写进输出文件，页面上能看到
+REFRESH = False
+
+BENCH = {
+    "A股": {"name": "中证全指", "code": "000985"},
+    "港股": {"name": "恒生指数", "code": "HSI"},
+    "美股": {"name": "标普 500", "code": ".INX"},
+}
+OFFICIAL = [
+    {"key": "H30590", "name": "中证机器人指数", "publisher": "中证指数公司"},
+    {"key": "930901", "name": "中证动漫游戏指数", "publisher": "中证指数公司"},
+    {"key": "930851", "name": "中证云计算与大数据主题指数", "publisher": "中证指数公司"},
+]
+ETFS = [
+    {"key": "BOTZ", "name": "Global X 机器人与人工智能 ETF"},
+    {"key": "ROBO", "name": "ROBO Global 机器人与自动化 ETF"},
+]
+THEMES = ["世界模型", "物理AI", "机器人"]
+MARKETS = ["全球", "美股", "港股", "A股"]
+
+
+# ───────────────────────── 取数 ─────────────────────────
+def call(fname: str, **kw):
+    fn = getattr(ak, fname)
+    ok = set(inspect.signature(fn).parameters)
+    return fn(**{k: v for k, v in kw.items() if k in ok})
+
+
+COLS = {"日期": "date", "收盘": "close", "最高": "high", "最低": "low", "开盘": "open", "成交量": "volume", "最新值": "close", "最新价": "close", "今开": "open"}
+
+
+def norm(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.rename(columns=COLS)
+    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    keep = [c for c in ["date", "open", "high", "low", "close", "volume"] if c in df.columns]
+    df = df[keep].copy()
+    for c in keep[1:]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df = df.dropna(subset=["close"]).drop_duplicates("date").sort_values("date")
+    return df[df["date"] >= "2023-11-01"].reset_index(drop=True)
+
+
+def cached(key: str, fetchers, max_age_h: float = 20) -> pd.DataFrame | None:
+    f = CACHE / f"{key}.csv"
+    if f.exists() and not REFRESH and time.time() - f.stat().st_mtime < max_age_h * 3600:
+        return pd.read_csv(f, dtype={"date": str})
+    err = ""
+    for name, fn in fetchers:
+        try:
+            df = norm(fn())
+            if len(df) < 5:
+                raise ValueError("返回行数过少")
+            df.to_csv(f, index=False)
+            time.sleep(PAUSE)
+            return df
+        except Exception as e:  # 换下一个数据源
+            err = f"{name}: {type(e).__name__}: {str(e)[:60]}"
+            time.sleep(PAUSE)
+    if f.exists():
+        ISSUES.append(f"{key} 本次取数失败，沿用旧缓存（{err}）")
+        return pd.read_csv(f, dtype={"date": str})
+    ISSUES.append(f"{key} 取数失败（{err}）")
+    return None
+
+
+def stock_px(market: str, code: str) -> pd.DataFrame | None:
+    if market == "A股":
+        pre = ("sh" if code[0] in "69" else "sz") + code
+        fetchers = [
+            ("新浪", lambda: call("stock_zh_a_hist_sina", symbol=pre, start_date=START, end_date=TODAY, adjust="qfq")),
+            ("腾讯", lambda: call("stock_zh_a_hist_tx", symbol=pre, start_date=START, end_date=TODAY, adjust="qfq")),
+            ("东方财富", lambda: call("stock_zh_a_hist_em", symbol=code, period="daily", start_date=START, end_date=TODAY, adjust="qfq")),
+        ]
+    elif market == "港股":
+        fetchers = [
+            ("新浪", lambda: call("stock_hk_hist_sina", symbol=code, adjust="qfq")),
+            ("东方财富", lambda: call("stock_hk_hist_em", symbol=code, period="daily", start_date=START, end_date=TODAY, adjust="qfq")),
+        ]
+    else:
+        fetchers = [("新浪", lambda: call("stock_us_hist_sina", symbol=code, adjust="qfq"))]
+    return cached(f"px_{market}_{code}", fetchers)
+
+
+def index_px(code: str) -> pd.DataFrame | None:
+    if code == ".INX":
+        return cached("idx_INX", [("新浪", lambda: call("index_us_daily_sina", symbol=".INX"))])
+    if code == "HSI":
+        return cached("idx_HSI", [
+            ("新浪", lambda: call("stock_hk_hist_sina", symbol="HSI")),
+            ("东方财富", lambda: call("index_global_hist_em", symbol="恒生指数")),
+        ])
+    return cached(f"idx_{code}", [("中证指数公司", lambda: call("index_hist_csindex", symbol=code, start_date=START, end_date=TODAY))])
+
+
+def http_json(url: str, timeout: int = 15):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (dashboard data job)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def http_text(url: str, timeout: int = 15) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (dashboard data job)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", errors="ignore")
+
+
+# ───────────────────────── 计算 ─────────────────────────
+def r1(x, d: int = 1):
+    return None if x is None or pd.isna(x) else round(float(x), d)
+
+
+def returns(df: pd.DataFrame) -> pd.Series:
+    s = df.set_index("date")["close"]
+    return s.pct_change()
+
+
+def level_from_returns(ret: pd.Series) -> pd.Series:
+    """由日收益序列得到以 BASE 为 100 的点位。"""
+    ret = ret[ret.index >= BASE].copy()
+    if ret.empty:
+        return ret
+    ret.iloc[0] = 0.0
+    return (1 + ret.fillna(0)).cumprod() * 100
+
+
+def level_from_close(df: pd.DataFrame) -> pd.Series:
+    s = df.set_index("date")["close"]
+    s = s[s.index >= BASE]
+    return s / s.iloc[0] * 100 if len(s) else s
+
+
+def basket_returns(members: list[dict], px: dict) -> pd.Series:
+    """等权篮子的日收益。个股上市满 20 个交易日后才计入。"""
+    cols = {}
+    for m in members:
+        df = px.get(m["id"])
+        if df is None:
+            continue
+        r = returns(df)
+        r.iloc[:20] = float("nan")
+        cols[m["id"]] = r
+    if not cols:
+        return pd.Series(dtype=float)
+    return pd.DataFrame(cols).sort_index().mean(axis=1, skipna=True)
+
+
+def card(series: pd.Series, **meta) -> dict | None:
+    series = series.dropna()
+    if len(series) < 2:
+        return None
+    last = series.iloc[-1]
+    def chg(n):
+        return r1((last / series.iloc[-1 - n] - 1) * 100, 2) if len(series) > n else None
+    tail = series.iloc[-60:]
+    return dict(meta, level=r1(last, 1), day=chg(1), m1=chg(21), ytd=r1((last / series.iloc[0] - 1) * 100, 2),
+                asOf=series.index[-1], spark=[r1(v, 1) for v in tail.tolist()])
+
+
+def trading_idx(dates: list[str], d: str, strictly_after: bool) -> int | None:
+    for i, x in enumerate(dates):
+        if (x > d) if strictly_after else (x >= d):
+            return i
+    return None
+
+
+def event_cell(df: pd.DataFrame, bench: pd.DataFrame | None, market: str, ev: dict) -> dict | None:
+    dates = df["date"].tolist()
+    overseas = ev["origin"] == "海外"
+    after = overseas and (market != "美股" or ev.get("after", False))
+    i0 = trading_idx(dates, ev["d"], strictly_after=after)
+    if i0 is None or i0 < 20:
+        return None  # 未上市，或上市不足 20 个交易日
+    close = df["close"].to_numpy()
+    rs = pd.Series(close).pct_change().to_numpy()
+    if bench is not None:
+        b = bench.set_index("date")["close"].reindex(dates).ffill()
+        rb = b.pct_change().fillna(0).to_numpy()
+    else:
+        rb = rs * 0
+    def cum(a: int, b_: int):
+        """区间 [a, b_] 的累计超额收益（%），两边各自复利后相减。"""
+        if b_ >= len(dates):
+            return None
+        s = b_stock = 1.0
+        for k in range(a, b_ + 1):
+            s *= 1 + rs[k]
+            b_stock *= 1 + rb[k]
+        return (s - b_stock) * 100
+    path = []
+    for k in range(-5, 21):
+        j = i0 + k
+        if j >= len(dates):
+            break
+        if k < 0:  # 事件前：相对 T-1 收盘倒推
+            s = bb = 1.0
+            for q in range(j + 1, i0):
+                s *= 1 + rs[q]
+                bb *= 1 + rb[q]
+            path.append(r1((1 / s - 1 / bb) * 100, 1))
+        else:
+            path.append(r1(cum(i0, j), 1))
+    vol = None
+    if "volume" in df.columns:
+        v = df["volume"].to_numpy()
+        base = pd.Series(v[i0 - 20:i0]).mean()
+        if base and base > 0 and not pd.isna(v[i0]):
+            vol = r1(v[i0] / base, 1)
+    flag = ""
+    if market == "A股" and {"high", "low"} <= set(df.columns):
+        if df["high"].iloc[i0] == df["low"].iloc[i0] and abs(rs[i0]) > 0.045:
+            flag = "一字板"
+    return {"t0": dates[i0], "d1": r1(cum(i0, i0)), "d5": r1(cum(i0, i0 + 4)), "d20": r1(cum(i0, i0 + 19)),
+            "raw": r1(rs[i0] * 100), "vol": vol, "flag": flag, "path": path}
+
+
+# ───────────────────────── 新闻与舆情 ─────────────────────────
+KEY_CN = re.compile(r"物理\s?AI|世界模型|具身|人形机器人|机器人|智驾|自动驾驶|仿真|数字孪生|激光雷达|灵巧手|Genie|Cosmos|Optimus|FSD")
+KEY_EN = re.compile(r"world model|physical ai|embodied|humanoid|robot|cosmos|genie|autonomous|simulation|isaac|omniverse", re.I)
+TAGS = [
+    ("资本", re.compile(r"融资|收购|并购|上市|IPO|定增|募资|估值|acqui|funding|raises", re.I)),
+    ("市场", re.compile(r"涨停|跌停|股价|涨超|跌超|走强|拉升|概念股|异动|板块|领涨")),
+    ("产品", re.compile(r"发布|推出|开源|上线|量产|推送|交付|订单|中标|launch|release|introduc|announc|unveil", re.I)),
+]
+
+
+def tag_of(title: str) -> str:
+    for name, pat in TAGS:
+        if pat.search(title):
+            return name
+    return "动态"
+
+
+def fetch_news(pool: list[dict]) -> list[dict]:
+    items: list[dict] = []
+
+    def add(title, when, src, url, region, tk=None):
+        title = re.sub(r"\s+", " ", str(title)).strip()
+        if not title or not when:
+            return
+        items.append({"t": str(when)[:16], "title": title[:120], "src": src, "url": url or "", "region": region,
+                      "tag": tag_of(title), "tk": tk or []})
+
+    # 财联社电报：只有最新若干条
+    try:
+        df = call("stock_news_global_cls", symbol="全部")
+        for _, r in df.iterrows():
+            text = f"{r.get('标题', '')} {r.get('内容', '')}"
+            if KEY_CN.search(text):
+                add(r.get("标题") or str(r.get("内容"))[:60], f"{r.get('发布日期')} {r.get('发布时间')}", "财联社", "", "国内")
+        time.sleep(PAUSE)
+    except Exception as e:
+        ISSUES.append(f"财联社电报取数失败（{type(e).__name__}）")
+
+    # 东方财富个股新闻：标的池内的 A 股
+    fails = 0
+    for s in [p for p in pool if p["m"] == "A股"]:
+        try:
+            df = call("stock_news_em", symbol=s["c"])
+            for _, r in df.iterrows():
+                title = str(r.get("新闻标题", ""))
+                if KEY_CN.search(title):
+                    add(title, r.get("发布时间"), str(r.get("文章来源", "东方财富")), str(r.get("新闻链接", "")), "国内", [s["n"]])
+            time.sleep(PAUSE)
+        except Exception:
+            fails += 1
+            time.sleep(PAUSE)
+    if fails:
+        ISSUES.append(f"东方财富个股新闻有 {fails} 只取数失败")
+
+    # RSS：国内两家科技媒体，海外两家公司官方博客
+    feeds = [
+        ("36氪", "https://www.36kr.com/feed", "国内", KEY_CN),
+        ("Google DeepMind", "https://deepmind.google/blog/rss.xml", "海外", KEY_EN),
+        ("NVIDIA Blog", "https://blogs.nvidia.com/feed/", "海外", KEY_EN),
+    ]
+    for src, url, region, pat in feeds:
+        try:
+            root = ET.fromstring(http_text(url))
+            for it in root.iter("item"):
+                title = (it.findtext("title") or "").strip()
+                if not pat.search(title):
+                    continue
+                pub = it.findtext("pubDate") or ""
+                try:
+                    when = pd.to_datetime(pub, utc=True).tz_convert("Asia/Shanghai").strftime("%Y-%m-%d %H:%M")
+                except Exception:
+                    continue
+                add(title, when, src, (it.findtext("link") or "").strip(), region)
+        except Exception as e:
+            ISSUES.append(f"{src} RSS 取数失败（{type(e).__name__}）")
+
+    # 去重、只留近 7 天
+    seen, out = set(), []
+    for it in sorted(items, key=lambda x: x["t"], reverse=True):
+        key = re.sub(r"\W", "", it["title"])[:24]
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(it)
+    if out:
+        newest = pd.to_datetime(out[0]["t"])
+        out = [x for x in out if (newest - pd.to_datetime(x["t"])).days <= 7]
+    return out[:60]
+
+
+def fetch_sentiment_cn(pool: list[dict]) -> dict:
+    res = {"hot": [], "xq": [], "hotTotal": 0, "hotAsOf": ""}
+    a_codes = {p["c"]: p["n"] for p in pool if p["m"] == "A股"}
+    hot_f = CACHE / "hot_rank.json"
+    try:
+        df = ak.stock_hot_rank_em()
+        res["hotTotal"] = len(df)
+        res["hotAsOf"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+        for _, r in df.iterrows():
+            code = re.sub(r"\D", "", str(r.get("代码", "")))
+            if code in a_codes:
+                res["hot"].append({"n": a_codes[code], "rank": int(r.get("当前排名")), "chg": r1(r.get("涨跌幅"), 2)})
+        hot_f.write_text(json.dumps({k: res[k] for k in ["hot", "hotTotal", "hotAsOf"]}, ensure_ascii=False))
+        time.sleep(PAUSE)
+    except Exception as e:
+        if hot_f.exists():  # 接口限流时沿用上一次的结果，并在页面上注明时间
+            res.update(json.loads(hot_f.read_text()))
+            ISSUES.append(f"东方财富股吧人气榜本次取数失败，沿用 {res['hotAsOf']} 的结果")
+        else:
+            ISSUES.append(f"东方财富股吧人气榜取数失败（{type(e).__name__}）")
+    try:
+        df = ak.stock_hot_follow_xq(symbol="最热门")
+        df["rank"] = range(1, len(df) + 1)
+        total = len(df)
+        for _, r in df.iterrows():
+            code = re.sub(r"\D", "", str(r.get("股票代码", "")))
+            if code in a_codes:
+                res["xq"].append({"n": a_codes[code], "rank": int(r["rank"]), "follow": int(r.get("关注", 0)), "total": total})
+        res["xq"].sort(key=lambda x: x["rank"])
+    except Exception as e:
+        ISSUES.append(f"雪球关注热度取数失败（{type(e).__name__}）")
+    return res
+
+
+def fetch_hn() -> dict:
+    """Hacker News：两个关键词的周度帖子数，以及近 30 天的高分帖子。"""
+    cache_f = CACHE / "hn_weeks.json"
+    store = json.loads(cache_f.read_text()) if cache_f.exists() else {}
+    queries = ["world model", "humanoid robot"]
+    first = dt.date(2026, 1, 5)  # 周一
+    today = dt.date.today()
+    weeks = []
+    d = first
+    while d <= today:
+        weeks.append(d)
+        d += dt.timedelta(days=7)
+    series = {q: [] for q in queries}
+    missed = 0
+    for q in queries:
+        for w in weeks:
+            k = f"{q}|{w.isoformat()}"
+            complete = w + dt.timedelta(days=7) <= today
+            if k not in store or not complete:
+                a = int(time.mktime(w.timetuple()))
+                b = a + 7 * 86400
+                url = ("https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=0&query="
+                       + urllib.parse.quote(f'"{q}"') + f"&numericFilters=created_at_i>={a},created_at_i<{b}")
+                for attempt in range(2):
+                    try:
+                        store[k] = http_json(url, timeout=10).get("nbHits", 0)
+                        break
+                    except Exception:
+                        time.sleep(1)
+                else:
+                    missed += 1
+                time.sleep(0.15)
+            series[q].append(store.get(k))
+        cache_f.write_text(json.dumps(store))  # 每个关键词跑完就落盘，下次只补缺的周
+    if missed:
+        ISSUES.append(f"Hacker News 周度帖子数有 {missed} 周未取到，下次更新时补")
+    top = []
+    try:
+        since = int(time.time()) - 30 * 86400
+        seen = set()
+        for q in ["world model", "humanoid", "robotics", "physical AI", "embodied AI", "self-driving"]:
+            url = ("https://hn.algolia.com/api/v1/search?tags=story&hitsPerPage=20&query=" + urllib.parse.quote(q)
+                   + f"&numericFilters=created_at_i>{since},points>30")
+            for h in http_json(url).get("hits", []):
+                if h["objectID"] in seen or not KEY_EN.search(h.get("title") or ""):
+                    continue
+                seen.add(h["objectID"])
+                top.append({"title": h.get("title", "")[:110], "points": h.get("points", 0), "comments": h.get("num_comments", 0),
+                            "t": h.get("created_at", "")[:10], "url": f"https://news.ycombinator.com/item?id={h['objectID']}"})
+            time.sleep(0.2)
+        top.sort(key=lambda x: x["points"], reverse=True)
+    except Exception as e:
+        ISSUES.append(f"Hacker News 高分帖子取数失败（{type(e).__name__}）")
+    return {"weeks": [w.strftime("%m-%d") for w in weeks], "series": [{"q": q, "data": series[q]} for q in queries], "top": top[:8]}
+
+
+# ───────────────────────── 主流程 ─────────────────────────
+def main() -> None:
+    global REFRESH
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--refresh", action="store_true", help="忽略缓存，全部重新抓取")
+    ap.add_argument("--skip-social", action="store_true", help="跳过新闻和舆情（调试用）")
+    args = ap.parse_args()
+    REFRESH = args.refresh
+
+    pool = json.loads((HERE / "pool.json").read_text(encoding="utf-8"))["stocks"]
+    evcfg = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
+    cal = json.loads((HERE / "calendar.json").read_text(encoding="utf-8"))["items"]
+    for p in pool:
+        p["id"] = f"{p['m']}:{p['c']}"
+
+    # 1. 行情
+    px: dict[str, pd.DataFrame] = {}
+    for i, p in enumerate(pool, 1):
+        df = stock_px(p["m"], p["c"])
+        print(f"[{i}/{len(pool)}] {p['n']} {p['c']}: {'失败' if df is None else str(len(df)) + ' 行，至 ' + df['date'].iloc[-1]}", flush=True)
+        if df is not None:
+            px[p["id"]] = df
+    bench = {m: index_px(b["code"]) for m, b in BENCH.items()}
+    official = {o["key"]: index_px(o["key"]) for o in OFFICIAL}
+    etf = {e["key"]: stock_px("美股", e["key"]) for e in ETFS}
+    for m, b in bench.items():
+        print(f"基准 {BENCH[m]['name']}: {'失败' if b is None else '至 ' + b['date'].iloc[-1]}", flush=True)
+
+    # 2. 自编篮子与指数看板
+    baskets: dict[tuple[str, str], pd.Series] = {}
+    members: dict[tuple[str, str], list[str]] = {}
+    for th in THEMES:
+        for m in ["美股", "港股", "A股"]:
+            mem = [p for p in pool if p["m"] == m and th in p["themes"] and p["tier"] >= 3 and p["id"] in px]
+            members[(th, m)] = [p["n"] for p in mem]
+            baskets[(th, m)] = level_from_returns(basket_returns(mem, px))
+        parts = [baskets[(th, m)] for m in ["美股", "港股", "A股"] if len(baskets[(th, m)])]
+        if parts:
+            g = pd.concat(parts, axis=1).sort_index().ffill().mean(axis=1)
+            baskets[(th, "全球")] = g
+            members[(th, "全球")] = ["美股、港股、A 股三个篮子等权合成"]
+
+    board = []
+    for th in THEMES:
+        for m in MARKETS:
+            c = None
+            if th == "机器人" and m == "A股" and official["H30590"] is not None:
+                c = card(level_from_close(official["H30590"]), kind="官方指数", name="中证机器人指数", code="H30590", publisher="中证指数公司")
+            elif th == "机器人" and m == "美股" and etf["BOTZ"] is not None:
+                c = card(level_from_close(etf["BOTZ"]), kind="ETF 代理", name="Global X 机器人与人工智能 ETF", code="BOTZ", publisher="Global X")
+            elif th == "机器人" and m == "全球" and etf["ROBO"] is not None:
+                c = card(level_from_close(etf["ROBO"]), kind="ETF 代理", name="ROBO Global 机器人与自动化 ETF", code="ROBO", publisher="ROBO Global")
+            elif (th, m) in baskets:
+                c = card(baskets[(th, m)], kind="自编篮子", name=f"{m}{th}篮子", code="", publisher="本看板", members=members[(th, m)])
+            board.append(dict(c or {"kind": "无数据"}, theme=th, market=m))
+
+    # 3.2 板块对比：统一成周度
+    chart_src = {
+        "物理AI（A 股自编篮子）": baskets.get(("物理AI", "A股")),
+        "机器人（中证机器人 H30590）": level_from_close(official["H30590"]) if official["H30590"] is not None else None,
+        "游戏（中证动漫游戏 930901）": level_from_close(official["930901"]) if official["930901"] is not None else None,
+        "云计算（中证云计算与大数据 930851）": level_from_close(official["930851"]) if official["930851"] is not None else None,
+    }
+    chart_df = pd.DataFrame({k: v for k, v in chart_src.items() if v is not None and len(v)}).sort_index().ffill()
+    chart = {"dates": [d[5:] for d in chart_df.index.tolist()], "full": chart_df.index.tolist(),
+             "series": [{"name": k, "data": [r1(x, 1) for x in chart_df[k].tolist()]} for k in chart_df.columns]}
+
+    # 3. 事件回溯
+    events = evcfg["events"]
+    cells = []
+    for ev in events:
+        row = []
+        for p in pool:
+            df = px.get(p["id"])
+            row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None else None)
+        cells.append(row)
+
+    # 按事件类型汇总：各市场物理AI篮子成分的平均 1D 超额
+    type_stats = []
+    for t in evcfg["types"]:
+        idx = [i for i, e in enumerate(events) if e["type"] == t]
+        row = {"type": t, "n": len(idx), "markets": {}}
+        for m in ["A股", "港股", "美股"]:
+            cols = [j for j, p in enumerate(pool) if p["m"] == m and "物理AI" in p["themes"]]
+            vals = {"d1": [], "d5": [], "d20": []}
+            for i in idx:
+                for k in vals:
+                    xs = [cells[i][j][k] for j in cols if cells[i][j] and cells[i][j][k] is not None]
+                    if xs:
+                        vals[k].append(sum(xs) / len(xs))
+            row["markets"][m] = {"n": len(vals["d1"]), "up": sum(1 for v in vals["d1"] if v > 0),
+                                 **{k: (r1(sum(v) / len(v)) if v else None) for k, v in vals.items()}}
+        # 对这类事件 1D 反应最大的三只标的（至少出现在两次事件里）
+        sens = []
+        for j, p in enumerate(pool):
+            xs = [cells[i][j]["d1"] for i in idx if cells[i][j] and cells[i][j]["d1"] is not None]
+            if len(xs) >= 2:
+                sens.append({"n": p["n"], "avg": r1(sum(xs) / len(xs)), "k": len(xs)})
+        row["top"] = sorted(sens, key=lambda x: abs(x["avg"]), reverse=True)[:3]
+        type_stats.append(row)
+
+    # 4. 近一月涨跌排行
+    rankings = {}
+    for m in ["A股", "港股", "美股"]:
+        rows = []
+        for p in pool:
+            df = px.get(p["id"])
+            if p["m"] == m and df is not None and len(df) > 21:
+                rows.append({"n": p["n"], "v": r1((df["close"].iloc[-1] / df["close"].iloc[-22] - 1) * 100, 1)})
+        rows.sort(key=lambda x: x["v"], reverse=True)
+        rankings[m] = rows[:5] + [r for r in rows[-3:] if r not in rows[:5]]
+
+    as_of = max(df["date"].iloc[-1] for df in px.values()) if px else ""
+
+    # 5. 新闻与舆情
+    news, cn, hn = [], {"hot": [], "xq": [], "hotTotal": 0}, {"weeks": [], "series": [], "top": []}
+    if not args.skip_social:
+        print("抓取新闻…", flush=True)
+        news = fetch_news(pool)
+        print(f"  {len(news)} 条", flush=True)
+        print("抓取舆情…", flush=True)
+        cn = fetch_sentiment_cn(pool)
+        hn = fetch_hn()
+
+    # 标的最新行情，供标的池表格使用
+    for p in pool:
+        df = px.get(p["id"])
+        p["last"] = None if df is None else {"d": df["date"].iloc[-1], "chg": r1((df["close"].iloc[-1] / df["close"].iloc[-2] - 1) * 100, 2)}
+        p["listed"] = None if df is None else df["date"].iloc[0]
+        p["ok"] = df is not None
+
+    out = {
+        "generatedAt": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "asOf": as_of,
+        "base": BASE,
+        "bench": BENCH,
+        "board": board,
+        "chart": chart,
+        "pool": [{k: p[k] for k in ["n", "c", "m", "l", "themes", "tier", "reason", "ok", "last"]} | {"show": bool(p.get("show"))} for p in pool],
+        "events": events,
+        "cells": cells,
+        "types": type_stats,
+        "rankings": rankings,
+        "calendar": cal,
+        "news": news,
+        "cn": cn,
+        "hn": hn,
+        "issues": ISSUES,
+    }
+    js = "/* 由 pipeline/build.py 生成，请勿手工修改 */\nwindow.LIVE = " + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
+    (ROOT / "assets" / "js" / "live.js").write_text(js, encoding="utf-8")
+    print(f"\n已生成 assets/js/live.js（{len(js.encode()) // 1024} KB），行情截至 {as_of}")
+    print(f"标的 {len(px)}/{len(pool)}，事件 {len(events)}，新闻 {len(news)}，问题 {len(ISSUES)} 条")
+    for x in ISSUES:
+        print("  ! " + x)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

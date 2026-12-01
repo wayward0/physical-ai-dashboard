@@ -143,7 +143,7 @@ a.news-t:hover { color: var(--blue); }
 
 /* ── 条形列表（排行、板块涨跌、订单交付） ── */
 .bars { display: grid; gap: 8px; }
-.bar-row { display: grid; grid-template-columns: var(--bar-name, 84px) minmax(0, 1fr) 68px; gap: var(--s-3); align-items: center; font-size: 13px; }
+.bar-row { display: grid; grid-template-columns: var(--bar-name, 84px) minmax(0, 1fr) var(--bar-val, 68px); gap: var(--s-3); align-items: center; font-size: 13px; }
 .bar-row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar-row .val { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
 .bar-track { position: relative; height: 12px; }
@@ -279,9 +279,9 @@ th[aria-sort="ascending"] .arr, th[aria-sort="descending"] .arr { color: var(--b
 .mx th small { display: block; font-size: 12px; color: var(--ink-3); font-weight: 400; }
 .mx th[scope="row"] { text-align: left; color: var(--ink); padding: 0 10px 0 0; white-space: nowrap; }
 .mx th[scope="row"] small { display: inline; margin-right: 6px; font-variant-numeric: tabular-nums; }
-.mx td { padding: 0; height: 34px; min-width: 56px; }
+.mx td { padding: 0; height: 32px; min-width: 48px; }
 .mx td.na { text-align: center; color: var(--ink-3); background: var(--wash); border-radius: 4px; }
-.mx-c { display: block; width: 100%; height: 34px; border-radius: 4px; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; transition: transform .12s, box-shadow .12s; }
+.mx-c { display: block; width: 100%; height: 32px; border-radius: 4px; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; transition: transform .12s, box-shadow .12s; }
 .mx-c:hover { transform: scale(1.06); box-shadow: 0 0 0 1.5px var(--ink-2); }
 .mx-c[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .mx-foot { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); align-items: center; margin-top: var(--s-3); font-size: 13px; color: var(--ink-2); }
@@ -311,6 +311,59 @@ th[aria-sort="ascending"] .arr, th[aria-sort="descending"] .arr { color: var(--b
 
 /* ── 页脚 ── */
 .foot { margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); display: flex; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; }
+
+/* ── 第二版新增 ── */
+.tag--live { border-color: transparent; background: var(--blue-wash); color: var(--navy); }
+.tools { display: flex; flex-wrap: wrap; gap: var(--s-2); justify-content: flex-end; }
+.muted { color: var(--ink-2); }
+li.empty { display: block !important; padding: var(--s-4) 0; color: var(--ink-2); font-size: 13px; }
+.rules { margin-top: var(--s-3); display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.rules li { padding-left: 14px; position: relative; }
+.rules li::before { content: ""; position: absolute; left: 2px; top: .7em; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
+
+/* 指数看板 */
+.bd-scroll { overflow-x: auto; margin: 0 calc(var(--s-5) * -1); padding: 0 var(--s-5); }
+.board { display: grid; grid-template-columns: 92px repeat(4, minmax(190px, 1fr)); min-width: 900px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.board > * { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.bd-h { padding: 8px 12px; background: var(--wash); font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.bd-t { padding: 12px; background: var(--wash); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
+.bd-cell { padding: 10px 12px 10px; min-width: 0; display: grid; gap: 4px; transition: background .15s; }
+.bd-cell:hover { background: var(--wash); }
+.bd-empty { color: var(--ink-3); font-size: 13px; align-content: center; }
+.bd-top { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); }
+.bd-v { display: flex; align-items: baseline; gap: 8px; }
+.bd-v b { font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; }
+.bd-v span { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bd-m { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--ink-2); }
+.bd-m b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.bd-s { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bd-d { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* 日历的历史提示、海外帖子 */
+.cal-h { margin-top: 4px; padding: 4px 8px; background: var(--wash); border-radius: 4px; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+.cal-h b { font-weight: 600; }
+.cal-d small { color: var(--ink-3); }
+.hn li { padding: 7px 0; border-bottom: 1px solid var(--line); display: grid; gap: 1px; font-size: 13.5px; }
+.hn li:last-child { border-bottom: 0; }
+.hn a { color: var(--ink); font-weight: 500; }
+.hn a:hover { color: var(--blue); }
+.hn span { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* 标的选择 */
+#picker { margin-bottom: var(--s-4); padding: var(--s-3) var(--s-4); background: var(--wash); border-radius: var(--r-sm); display: grid; gap: var(--s-2); }
+.pk-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--s-2); align-items: baseline; }
+.pk-row .chips { align-items: center; }
+.pk { height: 28px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface); font-size: 13px; color: var(--ink-2); transition: background .15s, color .15s, border-color .15s, transform .1s; }
+.pk:hover { color: var(--ink); border-color: var(--ink-3); }
+.pk:active { transform: scale(.97); }
+.pk[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.mx-c.is-limit { box-shadow: inset 0 0 0 2px rgba(19, 28, 46, .55); }
+.lim-key { display: inline-block; width: 14px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 2px rgba(19, 28, 46, .55); margin-right: 6px; vertical-align: -1px; }
+.mx th[scope="row"] { max-width: 214px; overflow: hidden; text-overflow: ellipsis; }
+.mx thead th { font-size: 12.5px; }
+.kpis--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1180px) { .kpis--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .kpis--4 { grid-template-columns: minmax(0, 1fr); } .seg-b, .pk { height: 36px; } .pk-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── 窄屏 ── */
 @media (max-width: 1180px) {

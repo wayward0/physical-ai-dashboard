@@ -30,7 +30,7 @@
       <a class="tab" href="#capital" data-tab="capital">基本面与资本化</a>
     </nav>
     <div class="nav-meta">
-      <span>数据截至 <span class="num" id="asof"></span></span>
+      <span>行情截至 <span class="num" id="asof"></span></span>
       <span class="tag tag--demo" title="卡片右下角标注每个模块的数据性质">含演示数据</span>
     </div>
   </div>
@@ -45,7 +45,7 @@
     <section class="page" data-page="capital" hidden></section>
 
     <footer class="foot">
-      <span>卡片右下角标注数据性质：公开资料来自两份资料文档与研究笔记中有出处的内容；演示数据仅用于展示版式，不可引用。</span>
+      <span>卡片右下角标注数据性质：实际数据从公开接口抓取并计算；公开资料来自资料文档中有出处的内容；演示数据仅用于展示版式，不可引用。<span id="gen"></span></span>
       <span>演示版 · 不构成投资建议</span>
     </footer>
   </div>
@@ -54,6 +54,7 @@
 <noscript><p style="padding:96px 32px">本看板需要启用 JavaScript 才能显示。</p></noscript>
 <script src="assets/vendor/echarts.min.js"></script>
 <script src="assets/js/data.js"></script>
+<script src="assets/js/live.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,32 @@
+{
+  "_note": "回溯事件表。origin 决定事件日对齐：海外事件对 A 股和港股取下一交易日；after=true 表示在美股收盘后或当地晚间公布，美股也取下一交易日。",
+  "types": ["海外模型发布", "国内模型发布", "开源发布", "车端量产或推送", "行业大会", "融资并购", "IPO", "澄清公告"],
+  "events": [
+    {"d": "2024-02-15", "name": "Sora 发布", "type": "海外模型发布", "origin": "海外", "src": "OpenAI"},
+    {"d": "2024-12-04", "name": "Genie 2 发布", "type": "海外模型发布", "origin": "海外", "src": "Google DeepMind"},
+    {"d": "2025-01-06", "name": "Cosmos 发布（CES 2025）", "type": "海外模型发布", "origin": "海外", "after": true, "src": "NVIDIA"},
+    {"d": "2025-06-11", "name": "V-JEPA 2 发布", "type": "海外模型发布", "origin": "海外", "src": "Meta"},
+    {"d": "2025-08-05", "name": "Genie 3 发布", "type": "海外模型发布", "origin": "海外", "src": "Google DeepMind"},
+    {"d": "2026-01-05", "name": "CES 2026：英伟达物理AI模型、吉利 WAM", "type": "行业大会", "origin": "海外", "after": true, "src": "NVIDIA、中国新闻网"},
+    {"d": "2026-01-29", "name": "Project Genie 公众开放", "type": "海外模型发布", "origin": "海外", "after": true, "src": "Google"},
+    {"d": "2026-02-06", "name": "Waymo World Model 发布", "type": "海外模型发布", "origin": "海外", "src": "Waymo"},
+    {"d": "2026-02-20", "name": "World Labs 融资 10 亿美元", "type": "融资并购", "origin": "海外", "src": "新浪财经"},
+    {"d": "2026-04-01", "name": "小鹏 X-World 技术报告", "type": "国内模型发布", "origin": "国内", "src": "小鹏汽车"},
+    {"d": "2026-04-16", "name": "腾讯 HY-World 2.0 开源", "type": "开源发布", "origin": "国内", "src": "央广网"},
+    {"d": "2026-04-17", "name": "群核科技港股上市", "type": "IPO", "origin": "国内", "src": "华盛通"},
+    {"d": "2026-04-23", "name": "华为 ADS 5 / WEWA 2.0 发布", "type": "车端量产或推送", "origin": "国内", "src": "华为"},
+    {"d": "2026-06-01", "name": "Cosmos 3 发布", "type": "海外模型发布", "origin": "海外", "src": "NVIDIA"},
+    {"d": "2026-06-11", "name": "天娱数科澄清无相关收入", "type": "澄清公告", "origin": "国内", "src": "界面新闻"},
+    {"d": "2026-06-18", "name": "蔚来 NWM 2.0 推送", "type": "车端量产或推送", "origin": "国内", "src": "36氪"},
+    {"d": "2026-06-30", "name": "地平线 HSD V2.0 发布", "type": "车端量产或推送", "origin": "国内", "src": "地平线"},
+    {"d": "2026-07-08", "name": "Momenta 港股上市", "type": "IPO", "origin": "国内", "src": "新华网"},
+    {"d": "2026-08-19", "name": "宇树科技科创板上市", "type": "IPO", "origin": "国内", "src": "新浪财经"},
+    {"d": "2026-09-28", "name": "AMD 宣布收购 World Labs", "type": "融资并购", "origin": "海外", "src": "TechCrunch"},
+    {"d": "2026-10-19", "name": "世界物理AI大会开幕", "type": "行业大会", "origin": "国内", "src": "南京市数据局"},
+    {"d": "2026-10-27", "name": "Genie 4 发布", "type": "海外模型发布", "origin": "海外", "src": "Google DeepMind"},
+    {"d": "2026-11-03", "name": "百度披露 Apollo World", "type": "国内模型发布", "origin": "国内", "src": "36氪"},
+    {"d": "2026-11-16", "name": "AMD 完成收购 World Labs", "type": "融资并购", "origin": "海外", "src": "AMD"},
+    {"d": "2026-11-21", "name": "特斯拉 FSD V15 推送", "type": "车端量产或推送", "origin": "海外", "src": "EET-China"},
+    {"d": "2026-11-24", "name": "小鹏发布 WorldGPT", "type": "国内模型发布", "origin": "国内", "src": "小鹏汽车"}
+  ]
+}

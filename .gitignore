@@ -8,3 +8,8 @@ serve.py
 serve.sh
 .serve.log
 .serve.pid
+
+# 数据管线
+.venv/
+pipeline/cache/
+__pycache__/
