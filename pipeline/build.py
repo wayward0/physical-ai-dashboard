@@ -6,7 +6,8 @@
 
 数据全部来自免费公开接口（经 AkShare 取新浪、腾讯、东方财富、中证指数公司的数据，
 以及 Hacker News 和几个公开 RSS）。口径见《看板修改方案》第三节：
-    - 自编篮子：等权，基日 2026-01-02 = 100，上市满 20 个交易日后纳入
+    - 指数：成分取自 pipeline/indices.json（研报明确列出的相关标的），等权，基日 2026-01-02 = 100，
+      上市满 20 个交易日后纳入
     - 事件回溯：超额收益 = 个股收益 − 基准收益；海外事件对 A 股和港股取下一交易日
 """
 from __future__ import annotations
@@ -52,10 +53,6 @@ OFFICIAL = [
     {"key": "H30590", "name": "中证机器人指数", "publisher": "中证指数公司"},
     {"key": "930901", "name": "中证动漫游戏指数", "publisher": "中证指数公司"},
     {"key": "930851", "name": "中证云计算与大数据主题指数", "publisher": "中证指数公司"},
-]
-ETFS = [
-    {"key": "BOTZ", "name": "Global X 机器人与人工智能 ETF"},
-    {"key": "ROBO", "name": "ROBO Global 机器人与自动化 ETF"},
 ]
 THEMES = ["世界模型", "物理AI", "机器人"]
 
@@ -206,16 +203,24 @@ def basket_returns(members: list[dict], px: dict) -> pd.Series:
     return pd.DataFrame(cols).sort_index().mean(axis=1, skipna=True)
 
 
-def card(series: pd.Series, **meta) -> dict | None:
+def stat(series: pd.Series) -> dict:
+    """一条点位序列的最新值与区间涨跌。"""
     series = series.dropna()
-    if len(series) < 2:
-        return None
     last = series.iloc[-1]
     def chg(n):
         return r1((last / series.iloc[-1 - n] - 1) * 100, 2) if len(series) > n else None
-    tail = series.iloc[-60:]
-    return dict(meta, level=r1(last, 1), day=chg(1), m1=chg(21), ytd=r1((last / series.iloc[0] - 1) * 100, 2),
-                asOf=series.index[-1], spark=[r1(v, 1) for v in tail.tolist()])
+    return {"level": r1(last, 1), "day": chg(1), "m1": chg(21), "ytd": r1((last / series.iloc[0] - 1) * 100, 2), "asOf": series.index[-1]}
+
+
+def member_stat(df: pd.DataFrame) -> dict:
+    """成分股自身的涨跌：年初至今从基日（或上市日）起算。"""
+    c = df.set_index("date")["close"]
+    ytd = c[c.index >= BASE]
+    res = {"day": r1((c.iloc[-1] / c.iloc[-2] - 1) * 100, 2), "m1": r1((c.iloc[-1] / c.iloc[-22] - 1) * 100, 1) if len(c) > 21 else None,
+           "ytd": r1((ytd.iloc[-1] / ytd.iloc[0] - 1) * 100, 1) if len(ytd) > 1 else None, "since": ""}
+    if c.index[0] > BASE:
+        res["since"] = c.index[0]  # 基日之后才上市
+    return res
 
 
 def trading_idx(dates: list[str], d: str, strictly_after: bool) -> int | None:
@@ -535,11 +540,32 @@ def main() -> None:
     args = ap.parse_args()
     REFRESH = args.refresh
 
-    pool = json.loads((HERE / "pool.json").read_text(encoding="utf-8"))["stocks"]
+    cfg = json.loads((HERE / "indices.json").read_text(encoding="utf-8"))
     evcfg = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
     cal = json.loads((HERE / "calendar.json").read_text(encoding="utf-8"))["items"]
+    reports = cfg["reports"]
+    pool = [dict(s, control=False) for s in cfg["stocks"]] + [dict(c, control=True, **{"in": []}) for c in cfg["controls"]]
     for p in pool:
         p["id"] = f"{p['m']}:{p['c']}"
+        p["themes"] = list(dict.fromkeys(x["theme"] for x in p["in"]))
+        p["show"] = p["n"] in cfg["show"]
+
+    # 代码与名称核对：A 股对照交易所的代码名称表，对不上的剔除并记录
+    try:
+        tbl = ak.stock_info_a_code_name()
+        names = dict(zip(tbl["code"], tbl["name"]))
+        for p in list(pool):
+            if p["m"] != "A股":
+                continue
+            real = str(names.get(p["c"], "")).replace(" ", "")
+            if not real:
+                ISSUES.append(f"{p['n']} 的代码 {p['c']} 不在交易所名称表中，已剔除，待核对")
+                pool.remove(p)
+            elif re.sub(r"-[A-Z]+$", "", real) != p["n"]:
+                ISSUES.append(f"{p['n']} 的代码 {p['c']} 在交易所名称表中对应“{real}”，已剔除，待核对")
+                pool.remove(p)
+    except Exception as e:
+        ISSUES.append(f"A 股代码名称表取数失败，未做核对（{type(e).__name__}）")
 
     # 1. 行情
     px: dict[str, pd.DataFrame] = {}
@@ -550,41 +576,50 @@ def main() -> None:
             px[p["id"]] = df
     bench = {m: index_px(b["code"]) for m, b in BENCH.items()}
     official = {o["key"]: index_px(o["key"]) for o in OFFICIAL}
-    etf = {e["key"]: stock_px("美股", e["key"]) for e in ETFS}
     for m, b in bench.items():
         print(f"基准 {BENCH[m]['name']}: {'失败' if b is None else '至 ' + b['date'].iloc[-1]}", flush=True)
 
-    # 2. 自编篮子与指数看板
-    baskets: dict[tuple[str, str], pd.Series] = {}
-    members: dict[tuple[str, str], list[str]] = {}
-    for th in THEMES:
-        for m in ["美股", "港股", "A股"]:
-            mem = [p for p in pool if p["m"] == m and th in p["themes"] and p["tier"] >= 3 and p["id"] in px]
-            members[(th, m)] = [p["n"] for p in mem]
-            baskets[(th, m)] = level_from_returns(basket_returns(mem, px))
-        parts = [baskets[(th, m)] for m in ["美股", "港股", "A股"] if len(baskets[(th, m)])]
-        if parts:
-            g = pd.concat(parts, axis=1).sort_index().ffill().mean(axis=1)
-            baskets[(th, "全球")] = g
-            members[(th, "全球")] = ["美股、港股、A 股三个篮子等权合成"]
+    # 2. 指数：成分来自研报名单，等权
+    def norm100(df):
+        return level_from_close(df) if df is not None else pd.Series(dtype=float)
 
+    levels: dict[tuple[str, str], pd.Series] = {}
     board = []
     for th in THEMES:
-        for m in MARKETS:
-            c = None
+        for m in ["美股", "港股", "A股"]:
+            mem = [p for p in pool if p["m"] == m and th in p["themes"] and p["id"] in px]
+            lv = level_from_returns(basket_returns(mem, px))
+            levels[(th, m)] = lv
+            if len(lv) < 2:
+                board.append({"theme": th, "market": m, "level": None})
+                continue
+            rows = []
+            for p in mem:
+                ins = [x for x in p["in"] if x["theme"] == th]
+                rows.append(dict(member_stat(px[p["id"]]), n=p["n"], c=p["c"], cat="；".join(dict.fromkeys(x["cat"] for x in ins)),
+                                 reps=list(dict.fromkeys(x["rep"] for x in ins))))
+            rows.sort(key=lambda r: (-len(r["reps"]), r["cat"]))
+            b = norm100(bench.get(m)).reindex(lv.index).ffill()
+            cell = dict(stat(lv), theme=th, market=m, name=f"{m}{th}指数", n=len(rows), members=rows,
+                        dates=lv.index.tolist(), series=[r1(v, 1) for v in lv.tolist()],
+                        bench={"name": BENCH[m]["name"], "series": [r1(v, 1) for v in b.tolist()]})
             if th == "机器人" and m == "A股" and official["H30590"] is not None:
-                c = card(level_from_close(official["H30590"]), kind="官方指数", name="中证机器人指数", code="H30590", publisher="中证指数公司")
-            elif th == "机器人" and m == "美股" and etf["BOTZ"] is not None:
-                c = card(level_from_close(etf["BOTZ"]), kind="ETF 代理", name="Global X 机器人与人工智能 ETF", code="BOTZ", publisher="Global X")
-            elif th == "机器人" and m == "全球" and etf["ROBO"] is not None:
-                c = card(level_from_close(etf["ROBO"]), kind="ETF 代理", name="ROBO Global 机器人与自动化 ETF", code="ROBO", publisher="ROBO Global")
-            elif (th, m) in baskets:
-                c = card(baskets[(th, m)], kind="自编篮子", name=f"{m}{th}篮子", code="", publisher="本看板", members=members[(th, m)])
-            board.append(dict(c or {"kind": "无数据"}, theme=th, market=m))
+                ref = norm100(official["H30590"]).reindex(lv.index).ffill()
+                cell["ref"] = {"name": "中证机器人指数 H30590", "series": [r1(v, 1) for v in ref.tolist()]}
+            board.append(cell)
+        parts = {m: levels[(th, m)] for m in ["美股", "港股", "A股"] if len(levels[(th, m)]) > 1}
+        if parts:
+            g = pd.concat(parts, axis=1).sort_index().ffill().mean(axis=1)
+            levels[(th, "全球")] = g
+            subs = [dict({k: v for k, v in stat(parts[m]).items() if k in ("day", "m1", "ytd")}, n=f"{m}{th}指数", c="", cat="分市场指数", reps=[], since="") for m in parts]
+            board.append(dict(stat(g), theme=th, market="全球", name=f"全球{th}指数", n=len(subs), members=subs, composite=True,
+                              dates=g.index.tolist(), series=[r1(v, 1) for v in g.tolist()], bench=None))
+    order = {m: i for i, m in enumerate(MARKETS)}
+    board.sort(key=lambda c: (THEMES.index(c["theme"]), order[c["market"]]))
 
     # 3.2 板块对比：统一成周度
     chart_src = {
-        "物理AI（A 股自编篮子）": baskets.get(("物理AI", "A股")),
+        "物理AI（A 股物理AI指数）": levels.get(("物理AI", "A股")),
         "机器人（中证机器人 H30590）": level_from_close(official["H30590"]) if official["H30590"] is not None else None,
         "游戏（中证动漫游戏 930901）": level_from_close(official["930901"]) if official["930901"] is not None else None,
         "云计算（中证云计算与大数据 930851）": level_from_close(official["930851"]) if official["930851"] is not None else None,
@@ -669,12 +704,13 @@ def main() -> None:
                 "ov": mood([n["sent"] for n in news if n["region"] == "海外" and "sent" in n] + [t["sent"] for t in hn["top"] if "sent" in t]),
             }
 
-    # 标的最新行情，供标的池表格使用
+    # 标的池：指数成分加对照组，供事件回溯和标的池表格使用
     for p in pool:
         df = px.get(p["id"])
         p["last"] = None if df is None else {"d": df["date"].iloc[-1], "chg": r1((df["close"].iloc[-1] / df["close"].iloc[-2] - 1) * 100, 2)}
-        p["listed"] = None if df is None else df["date"].iloc[0]
         p["ok"] = df is not None
+        p["reps"] = list(dict.fromkeys(x["rep"] for x in p["in"]))
+        p["cats"] = list(dict.fromkeys(x["cat"] for x in p["in"]))
 
     out = {
         "generatedAt": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -683,7 +719,9 @@ def main() -> None:
         "bench": BENCH,
         "board": board,
         "chart": chart,
-        "pool": [{k: p[k] for k in ["n", "c", "m", "l", "themes", "tier", "reason", "ok", "last"]} | {"show": bool(p.get("show"))} for p in pool],
+        "pool": [{k: p[k] for k in ["n", "c", "m", "l", "themes", "cats", "reps", "ok", "last", "show", "control"]} | {"note": p.get("note", "")} for p in pool],
+        "reports": reports,
+        "rule": cfg["rule"],
         "events": events,
         "cells": cells,
         "types": type_stats,

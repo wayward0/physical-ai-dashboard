@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   const D = window.DASH;
-  const L = window.LIVE || { board: [], chart: { dates: [], full: [], series: [] }, pool: [], events: [], cells: [], types: [], rankings: {}, calendar: [], news: [], cn: { hot: [], xq: [] }, hn: { weeks: [], series: [], top: [] }, mood: {}, llm: {}, issues: ['未找到 live.js，请先运行 pipeline/build.py'], bench: {}, asOf: '' };
+  const L = window.LIVE || { board: [], chart: { dates: [], full: [], series: [] }, pool: [], events: [], cells: [], types: [], rankings: {}, reports: {}, rule: '', calendar: [], news: [], cn: { hot: [], xq: [] }, hn: { weeks: [], series: [], top: [] }, mood: {}, llm: {}, issues: ['未找到 live.js，请先运行 pipeline/build.py'], bench: {}, asOf: '' };
 
   /* ───────────── 工具 ───────────── */
   const $ = (s, r) => (r || document).querySelector(s);
@@ -30,7 +30,7 @@
     newsRegion: '全部', newsTag: '全部', newsMore: false, calRegion: '全部',
     track: '全部', region: '全部', playerMore: false, landRegion: '全部',
     mkt: '全部', layer: '全部',
-    win: '1D', evType: '全部', picker: false,
+    win: '1D', evType: '全部', picker: false, idx: '物理AI|A股', idxMore: false,
     sel: Array.isArray(savedSel) && savedSel.every(i => L.pool[i]) && savedSel.length ? savedSel : defaultSel(),
     cell: null, tl: null
   };
@@ -219,28 +219,61 @@
     if (!t || !t.markets['A股'] || !t.markets['A股'].n) return '';
     const a = t.markets['A股'];
     if (a.n < 5) return '历史同类事件 ' + a.n + ' 次，样本不足，不给统计';
-    return '历史同类事件 ' + a.n + ' 次：A 股物理AI篮子次日平均超额 <b class="' + dir(a.d1) + '">' + pct(a.d1) + '</b>，' + a.up + ' 次上涨；5 日 <b class="' + dir(a.d5) + '">' + pct(a.d5) + '</b>';
+    return '历史同类事件 ' + a.n + ' 次：A 股物理AI指数成分次日平均超额 <b class="' + dir(a.d1) + '">' + pct(a.d1) + '</b>，' + a.up + ' 次上涨；5 日 <b class="' + dir(a.d5) + '">' + pct(a.d5) + '</b>';
   }
+  const repChip = id => { const r = L.reports[id]; return r ? '<a class="chip" href="' + esc(r.url) + '" target="_blank" rel="noopener" title="' + esc(r.org + '《' + r.title + '》' + r.d) + '">' + esc(r.org.replace('证券', '')) + ' ' + esc(r.d.slice(5)) + '</a>' : ''; };
+  /* 标的的入选依据，一句话 */
+  const why = p => (p.control ? '对照组：' + p.note : p.cats.join('；') + '（' + p.reps.map(id => (L.reports[id] || {}).org || id).filter((v, i, a) => a.indexOf(v) === i).join('、') + '）');
   function boardCell(b) {
     if (!b || b.level == null) return '<div class="bd-cell bd-empty">无数据</div>';
-    const cls = b.kind === '官方指数' ? 'tag--blue' : b.kind === '自编篮子' ? 'tag--now' : '';
-    const sub = b.kind === '自编篮子'
-      ? (b.market === '全球' ? '三地篮子等权合成' : '成分 ' + b.members.length + ' 只：' + b.members.join('、'))
-      : b.name + (b.code ? ' ' + b.code : '');
-    return '<div class="bd-cell"><div class="bd-top"><span class="tag ' + cls + '">' + esc(b.kind) + '</span>' + spark(b.spark, 84, 26, '近 60 个交易日走势') + '</div>' +
-      '<div class="bd-v"><b>' + b.level.toFixed(1) + '</b><span class="' + dir(b.day) + '">' + pct(b.day, 2) + '</span></div>' +
+    const key = b.theme + '|' + b.market;
+    const sub = b.composite ? '由美股、港股、A 股三个指数等权合成' : '成分 ' + b.n + ' 只：' + b.members.map(m => m.n).join('、');
+    return '<button type="button" class="bd-cell" data-idx="' + esc(key) + '" aria-pressed="' + (state.idx === key) + '" aria-label="' + esc(b.name) + '，点击查看成分与走势">' +
+      '<div class="bd-top"><div class="bd-v"><b>' + b.level.toFixed(1) + '</b><span class="' + dir(b.day) + '">' + pct(b.day, 2) + '</span></div>' + spark(b.series.slice(-60), 84, 26, '近 60 个交易日走势') + '</div>' +
       '<div class="bd-m"><span>近一月 <b class="' + dir(b.m1) + '">' + pct(b.m1, 1) + '</b></span><span>年初至今 <b class="' + dir(b.ytd) + '">' + pct(b.ytd, 1) + '</b></span></div>' +
-      '<div class="bd-s" title="' + esc(sub) + '">' + esc(sub) + '</div><div class="bd-d">截至 ' + md(b.asOf) + '</div></div>';
+      '<div class="bd-s">' + esc(sub) + '</div><div class="bd-d">截至 ' + md(b.asOf) + '</div></button>';
+  }
+  function drawIndex() {
+    const box = $('#idx-detail');
+    const b = L.board.find(x => x.theme + '|' + x.market === state.idx);
+    $$('.bd-cell[data-idx]').forEach(c => c.setAttribute('aria-pressed', c.dataset.idx === state.idx));
+    if (!b || b.level == null) { box.innerHTML = '<p class="note">点击上面任意一格，查看该指数的成分和走势。</p>'; return; }
+    const stat = (l, v, cls) => '<div><div class="stat-l">' + l + '</div><div class="stat-v ' + (cls || '') + '">' + v + '</div></div>';
+    const v = x => (x == null ? '—' : '<span class="' + dir(x) + '">' + pct(x, 1) + '</span>');
+    const rows = table([
+      { k: 'n', t: b.composite ? '组成' : '成分', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' },
+      { k: 'cat', t: '研报给出的分类' },
+      { k: 'reps', t: '依据（点击看研报原文）', f: r => r.reps.length ? '<div class="chips">' + r.reps.map(repChip).join('') + '</div>' : '<span class="muted">—</span>' },
+      { k: 'day', t: '日涨跌', num: true, f: r => v(r.day) }, { k: 'm1', t: '近一月', num: true, f: r => v(r.m1) },
+      { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) + (r.since ? '<span class="muted" title="' + esc(r.since) + ' 上市，从上市首日起算"> 上市以来</span>' : '') }
+    ], state.idxMore ? b.members : b.members.slice(0, 10)) +
+      (b.members.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="idxMore">' + (state.idxMore ? '收起' : '显示全部 ' + b.members.length + ' 只成分') + '</button></div>' : '');
+    const usNote = b.market === '美股' ? '研报没有把美股公司列为推荐标的，这里的成分是研报正文重点论述的公司，数量较少。' : '';
+    const method = b.composite
+      ? '编制方法：美股、港股、A 股三个' + esc(b.theme) + '指数按等权合成，各市场用本币收益，未做汇率调整。'
+      : '编制方法：' + esc(L.rule) + '。基日 2026-01-02 = 100。' + usNote + (b.theme !== '机器人' && b.market === 'A股' ? '天娱数科曾被一篇研报列为受益标的，公司随后公告澄清无相关收入，未纳入。' : '');
+    box.innerHTML = '<div class="idx-h"><div><h3>' + esc(b.name) + '</h3><p class="sub">' + (b.composite ? '三个分市场指数合成' : '成分 ' + b.n + ' 只，等权') + ' · 截至 ' + esc(b.asOf) + '</p></div>' +
+      '<div class="stats stats--4">' + stat('最新点位', b.level.toFixed(1)) + stat('日涨跌', pct(b.day, 2), dir(b.day)) + stat('近一月', pct(b.m1, 1), dir(b.m1)) + stat('年初至今', pct(b.ytd, 1), dir(b.ytd)) + '</div></div>' +
+      '<div class="chart" id="idx-chart" style="height:250px"></div>' + rows + '<p class="note">' + method + '</p>';
+    const ser = [lineSeries(b.name, b.series, C.blue)];
+    if (b.bench) ser.push(lineSeries('基准：' + b.bench.name, b.bench.series, '#9aa3b2', { lineStyle: { width: 1.5, color: '#9aa3b2' } }));
+    if (b.ref) ser.push(lineSeries('参照：' + b.ref.name, b.ref.series, C.amber, { lineStyle: { width: 1.5, color: C.amber } }));
+    mk('idx-chart', {
+      grid: { left: 44, right: 16, top: 34, bottom: 26 }, legend: legend({ data: ser.map(x => x.name) }), tooltip: axisTip(),
+      xAxis: catAxis(b.dates.map(d => d.slice(5)), { boundaryGap: false, axisLabel: Object.assign({ interval: Math.floor(b.dates.length / 8) }, TXT) }),
+      yAxis: valAxis({ scale: true, splitNumber: 4 }), series: ser
+    });
   }
   function renderOverview(el) {
     const themes = ['世界模型', '物理AI', '机器人'], markets = ['全球', '美股', '港股', 'A股'];
     const board = '<div class="bd-scroll"><div class="board"><div class="bd-h"></div>' + markets.map(m => '<div class="bd-h">' + m + '</div>').join('') +
       themes.map(t => '<div class="bd-t">' + t + '</div>' + markets.map(m => boardCell(L.board.find(b => b.theme === t && b.market === m))).join('')).join('') + '</div></div>';
 
+    const orgs = Object.keys(L.reports).map(k => L.reports[k].org).filter((v, i, a) => a.indexOf(v) === i).length;
     el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '三个主题在四个市场的指数、最新新闻、接下来的催化和国内外舆情。') +
       '<div class="grid">' +
-      card({ title: '指数看板', sub: '基日 2026-01-02 = 100，涨跌幅为日涨跌；每格标注指数性质', body: board, demo: 'live',
-        src: '中证指数公司、新浪财经；自编篮子为等权，成分取标的池中纯度第 3 档及以上的公司（暂定）' }) +
+      card({ title: '指数看板', sub: '基日 2026-01-02 = 100；点击任意一格，下方显示该指数的成分、走势和入选依据', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
+        src: '成分依据 ' + orgs + ' 家券商的 ' + Object.keys(L.reports).length + ' 篇研报；行情来自新浪财经' }) +
       card({ span: 8, title: '行业新闻', sub: '近 7 天，自动抓取，按关键词筛选；' + (L.llm && L.llm.ok ? '类别和是否可能构成催化由 ' + L.llm.model + ' 判断' : '类别由关键词规则判定'),
         tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
         body: '<ul class="news" id="news"></ul><div class="more-row"><button type="button" class="btn-more" data-more="newsMore"></button></div>',
@@ -250,7 +283,7 @@
       card({ span: 6, title: '国内舆情', sub: '标的池内 A 股在两个社区的热度', body: '<div id="cn"></div>', demo: 'live', src: '东方财富股吧人气榜、雪球关注热度' }) +
       card({ span: 6, title: '海外舆情', sub: 'Hacker News 上相关帖子的数量和近 30 天的高分帖子', body: '<div id="hn"></div>', demo: 'live', src: 'Hacker News（Algolia 搜索接口）' }) +
       '</div>';
-    drawNews(); drawCal(); drawCn(); drawHn();
+    drawIndex(); drawNews(); drawCal(); drawCn(); drawHn();
   }
   function drawNews() {
     const list = L.news.filter(n => (state.newsRegion === '全部' || n.region === state.newsRegion) && (state.newsTag === '全部' || n.tag === state.newsTag));
@@ -435,8 +468,8 @@
       card({ no: '2.1', title: '玩家版图', sub: '代表企业的世界模型布局', body: '<div id="players"></div>', demo: 'part', src: '公司发布材料；成立年份等字段待核对' }) +
       card({ no: '2.2', title: '车端量产进度', sub: '世界模型从发布到装车走到了哪一步', body: veh, demo: 'part', src: '公司发布材料；阶段划分为分析师判断' }) +
       card({ no: '2.3', title: '产业链分层', sub: '六个环节的代表公司和标的池内的数量；点击环节可筛选下方标的', body: '<div class="chain" id="chain-flow"></div>', src: '券商研报的产业链梳理；数量按标的池统计' }) +
-      card({ no: '2.4', id: 'stocks-card', title: '标的池', sub: '事件回溯和自编篮子都从这里取标的；纯度档位为初步判断，待按规则逐只核对',
-        body: '<div id="stocks"></div>', demo: 'part', src: '入选理由来自公司公告与券商研报；最新涨跌来自新浪财经' }) +
+      card({ no: '2.4', id: 'stocks-card', title: '标的池', sub: '指数成分和事件回溯都从这里取标的；每只都列出研报给它的分类和出处',
+        body: '<div id="stocks"></div>', demo: 'live', src: '成分依据券商研报的相关标的名单；最新涨跌来自新浪财经' }) +
       '</div>';
     drawPlayers(); drawChain(); drawStocks();
   }
@@ -461,7 +494,6 @@
       '<span class="chain-i">0' + (i + 1) + '</span><b>' + esc(l.name) + '</b><span class="chain-n">标的池内 <strong>' + L.pool.filter(p => p.l === l.name).length + '</strong>只</span><p>' + esc(l.desc) + '</p>' +
       '<ul>' + l.reps.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul></button>').join('');
   }
-  const TIER = ['已澄清无相关收入', '仅有布局表述', '低于 5%，有产品或订单', '5%–20%', '20%–50%', '50% 及以上'];
   function drawStocks() {
     const list = L.pool.filter(s => (state.mkt === '全部' || s.m === state.mkt) && (state.layer === '全部' || s.l === state.layer));
     $('#stocks').innerHTML = '<div class="filters">' +
@@ -469,15 +501,15 @@
       '<div class="f-group"><span class="f-label">环节</span>' + seg('layer', ['全部'].concat(D.chain.map(c => c.name)), state.layer, '产业链环节') + '</div>' +
       '<span class="f-label">共 ' + list.length + ' 只</span></div>' +
       table([
-        { k: 'n', t: '标的', cls: 'strong' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'm', t: '市场', cls: 'nowrap' },
+        { k: 'n', t: '标的', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'm', t: '市场', cls: 'nowrap' },
         { k: 'l', t: '环节', f: r => '<span class="tag tag--blue">' + esc(r.l) + '</span>' },
-        { k: 'themes', t: '所属篮子', f: r => r.themes.length ? '<div class="chips">' + r.themes.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div>' : '<span class="muted">对照组，不进篮子</span>' },
-        { k: 'tier', t: '纯度档位（暂定）', cls: 'nowrap', f: r => '<span class="dots" role="img" aria-label="第 ' + r.tier + ' 档">' + [1, 2, 3, 4, 5].map(i => '<i class="' + (i <= r.tier ? 'on' : '') + '"></i>').join('') + '</span> <span class="muted" title="相关收入占比：' + TIER[r.tier] + '">' + r.tier + '</span>' },
-        { k: 'reason', t: '入选理由' },
+        { k: 'themes', t: '所属指数', f: r => r.themes.length ? '<div class="chips">' + r.themes.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div>' : '<span class="muted">对照组，不进指数</span>' },
+        { k: 'cats', t: '研报给出的分类', f: r => (r.control ? '<span class="muted">' + esc(r.note) + '</span>' : esc(r.cats.join('；'))) },
+        { k: 'reps', t: '依据', f: r => r.reps.length ? '<div class="chips">' + r.reps.map(repChip).join('') + '</div>' : '<span class="muted">—</span>' },
         { k: 'last', t: '最新涨跌', num: true, f: r => r.last ? '<span class="' + dir(r.last.chg) + '">' + pct(r.last.chg, 2) + '</span>' : '—' }
-      ], list.slice().sort((a, b) => b.tier - a.tier)) +
+      ], list.slice().sort((a, b) => b.reps.length - a.reps.length)) +
       (list.length ? '' : '<p class="note">这个组合下暂无标的。</p>') +
-      '<p class="note">纯度档位按相关收入占比划分：5 档为 50% 及以上，4 档 20%–50%，3 档 5%–20%，2 档低于 5% 但有产品或订单，1 档仅有布局表述，0 档已公告澄清。3 档及以上进入自编篮子。</p>';
+      '<p class="note">入选规则：' + esc(L.rule) + '。分类沿用研报原文；同一家公司被多篇研报提到时，依据一栏全部列出。</p>';
   }
   on.mkt = drawStocks;
   on.layer = () => { drawChain(); drawStocks(); };
@@ -504,10 +536,10 @@
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
         body: '<div id="picker" hidden></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
         src: '行情来自新浪财经。超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日' }) +
-      card({ no: '3.2', title: '按事件类型汇总', sub: '各市场物理AI篮子成分的平均超额收益；催化日历的历史提示取自这张表', body: '<div id="types"></div>', demo: 'live', src: '由 3.1 的回溯结果汇总；同类事件少于 5 次的标注样本不足' }) +
+      card({ no: '3.2', title: '按事件类型汇总', sub: '各市场物理AI指数成分的平均超额收益；催化日历的历史提示取自这张表', body: '<div id="types"></div>', demo: 'live', src: '由 3.1 的回溯结果汇总；同类事件少于 5 次的标注样本不足' }) +
       card({ title: '三地涨跌排行', sub: '标的池内近一月（21 个交易日）涨跌幅，各取前 5 名和后 3 名', body: '<div class="rank-grid">' + rank + '</div>', demo: 'live', src: '新浪财经' }) +
       card({ no: '3.3', title: '相关板块指数', sub: '2026-01-02 = 100，日度', body: '<div class="chart" id="idx" style="height:340px"></div><div class="legend-n" id="idx-ev"></div>' +
-        '<p class="note">物理AI暂用 A 股自编篮子，接入 Wind 后换成物理AI指数 8841968.WI。算力没有找到合适的中证指数，暂用云计算与大数据指数代替，待定。</p>', demo: 'live', src: '中证指数公司；自编篮子由新浪财经行情计算' }) +
+        '<p class="note">物理AI为总览页的 A 股物理AI指数。算力没有找到合适的中证指数，暂用云计算与大数据指数代替，待定。</p>', demo: 'live', src: '中证指数公司；物理AI指数由新浪财经行情计算' }) +
       card({ no: '3.4', span: 7, title: '事件热度：口径与接入状态', sub: '四个指标各自怎么统计、数据从哪来', body: heatDefs, demo: 'method', src: '《看板修改方案》3.3' }) +
       card({ no: '3.5', span: 5, title: '估值口径', sub: '数据尚未接入，先确定算法', body: valDefs, demo: 'method', src: '《看板修改方案》3.4' }) +
       '</div>';
@@ -542,7 +574,7 @@
     box.hidden = !state.picker;
     if (!state.picker) return;
     box.innerHTML = MKT_ORDER.map(m => '<div class="pk-row"><span class="f-label">' + m + '</span><div class="chips">' +
-      L.pool.map((p, i) => (p.m === m ? '<button type="button" class="pk" data-pick="' + i + '" aria-pressed="' + (state.sel.indexOf(i) > -1) + '" title="' + esc(p.reason) + '">' + esc(p.n) + '</button>' : '')).join('') + '</div></div>').join('') +
+      L.pool.map((p, i) => (p.m === m ? '<button type="button" class="pk" data-pick="' + i + '" aria-pressed="' + (state.sel.indexOf(i) > -1) + '" title="' + esc(why(p)) + '">' + esc(p.n) + '</button>' : '')).join('') + '</div></div>').join('') +
       '<div class="pk-row"><span class="f-label"></span><div class="chips"><button type="button" class="btn-more" data-pickall="default">恢复默认</button><button type="button" class="btn-more" data-pickall="all">全选</button>' +
       '<span class="f-label">选择保存在这台电脑的浏览器里；鼠标停在名称上可看入选理由</span></div></div>';
   }
@@ -562,7 +594,7 @@
       else evs.slice().reverse().some(e => state.sel.some(s => (L.cells[e][s] ? (state.cell = { e: e, s: s }, true) : false)));
     }
     $('#mx').innerHTML = (state.sel.length ? '<div class="tbl-wrap"><table class="mx"><thead><tr><th></th>' +
-      state.sel.map(s => '<th scope="col" title="' + esc(L.pool[s].reason) + '">' + esc(L.pool[s].n) + '<small>' + L.pool[s].m + '</small></th>').join('') + '</tr></thead><tbody>' +
+      state.sel.map(s => '<th scope="col" title="' + esc(why(L.pool[s])) + '">' + esc(L.pool[s].n) + '<small>' + L.pool[s].m + '</small></th>').join('') + '</tr></thead><tbody>' +
       evs.map(ei => {
         const e = L.events[ei];
         return '<tr><th scope="row" title="' + esc(e.type + ' · 来源：' + e.src) + '"><small>' + esc(e.d.slice(2)) + '</small>' + esc(e.name) + '</th>' + state.sel.map(si => {
@@ -771,6 +803,8 @@
       drawCell();
       return;
     }
+    const bc = t.closest('.bd-cell[data-idx]');
+    if (bc) { state.idx = bc.dataset.idx; state.idxMore = false; drawIndex(); return; }
     const pk = t.closest('[data-pick]');
     if (pk) {
       const i = +pk.dataset.pick, at = state.sel.indexOf(i);
@@ -787,7 +821,7 @@
     if (more) {
       const k = more.dataset.more;
       state[k] = !state[k];
-      ({ newsMore: drawNews, playerMore: drawPlayers }[k])();
+      ({ newsMore: drawNews, playerMore: drawPlayers, idxMore: drawIndex }[k])();
     }
   });
 
