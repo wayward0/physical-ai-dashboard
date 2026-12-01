@@ -1,0 +1,10 @@
+# 参考资料与研究文档：不进公开仓库
+*.docx
+*.pdf
+*.md
+
+# 内网服务脚本与运行文件（含内网地址）
+serve.py
+serve.sh
+.serve.log
+.serve.pid

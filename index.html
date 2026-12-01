@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物理AI行业看板</title>
+<meta name="description" content="面向行业分析师的物理AI数据看板：技术演进、企业与产业链、事件与市场、基本面与资本化。">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Crect x='1.5' y='1.5' width='19' height='19' rx='5' fill='%2317305e'/%3E%3Ccircle cx='14.5' cy='7.5' r='2.5' fill='%23d98600'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/dashboard.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="skip" href="#main">跳到正文</a>
+    <a class="brand" href="#overview" aria-label="物理AI行业看板，回到总览">
+      <svg class="mark" viewBox="0 0 22 22" aria-hidden="true">
+        <rect x="1.5" y="1.5" width="19" height="19" rx="5" fill="#17305e"/>
+        <path d="M6 16 L6 10.5 L11 13.5 L14.5 7.5" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="14.5" cy="7.5" r="2.5" fill="#d98600"/>
+      </svg>
+      <span>物理AI行业看板</span>
+    </a>
+    <nav class="tabs" aria-label="页面">
+      <a class="tab" href="#overview" data-tab="overview">总览</a>
+      <a class="tab" href="#tech" data-tab="tech">技术演进</a>
+      <a class="tab" href="#chain" data-tab="chain">企业与产业链</a>
+      <a class="tab" href="#market" data-tab="market">事件与市场</a>
+      <a class="tab" href="#capital" data-tab="capital">基本面与资本化</a>
+    </nav>
+    <div class="nav-meta">
+      <span>数据截至 <span class="num" id="asof"></span></span>
+      <span class="tag tag--demo" title="卡片右下角标注每个模块的数据性质">含演示数据</span>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+    <section class="page" data-page="overview"></section>
+    <section class="page" data-page="tech" hidden></section>
+    <section class="page" data-page="chain" hidden></section>
+    <section class="page" data-page="market" hidden></section>
+    <section class="page" data-page="capital" hidden></section>
+
+    <footer class="foot">
+      <span>卡片右下角标注数据性质：公开资料来自两份资料文档与研究笔记中有出处的内容；演示数据仅用于展示版式，不可引用。</span>
+      <span>演示版 · 不构成投资建议</span>
+    </footer>
+  </div>
+</main>
+
+<noscript><p style="padding:96px 32px">本看板需要启用 JavaScript 才能显示。</p></noscript>
+<script src="assets/vendor/echarts.min.js"></script>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>
