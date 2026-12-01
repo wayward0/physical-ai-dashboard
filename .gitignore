@@ -13,3 +13,7 @@ serve.sh
 .venv/
 pipeline/cache/
 __pycache__/
+
+# 接口密钥：只留在本机，不进仓库
+.env
+pipeline/.env

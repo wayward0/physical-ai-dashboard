@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   const D = window.DASH;
-  const L = window.LIVE || { board: [], chart: { dates: [], full: [], series: [] }, pool: [], events: [], cells: [], types: [], rankings: {}, calendar: [], news: [], cn: { hot: [], xq: [] }, hn: { weeks: [], series: [], top: [] }, issues: ['未找到 live.js，请先运行 pipeline/build.py'], bench: {}, asOf: '' };
+  const L = window.LIVE || { board: [], chart: { dates: [], full: [], series: [] }, pool: [], events: [], cells: [], types: [], rankings: {}, calendar: [], news: [], cn: { hot: [], xq: [] }, hn: { weeks: [], series: [], top: [] }, mood: {}, llm: {}, issues: ['未找到 live.js，请先运行 pipeline/build.py'], bench: {}, asOf: '' };
 
   /* ───────────── 工具 ───────────── */
   const $ = (s, r) => (r || document).querySelector(s);
@@ -203,6 +203,15 @@
   }
   const SEQ = ['#edf2fa', '#cddbf2', '#a3bde8', '#6f97d8', '#2f5fae'];
 
+  /* 情绪倾向：正面用红、负面用绿（与涨跌同向），中性用灰；每段都写数字 */
+  function moodBar(m, basis) {
+    if (!m || !m.n) return '<p class="note">情绪倾向：大模型接口尚未生效' + (L.llm && L.llm.note ? '（' + esc(L.llm.note) + '）' : '') + '，暂不显示。</p>';
+    const parts = [['正面', m.pos, C.up, '#fff'], ['中性', m.neu, '#dfe3ea', C.ink], ['负面', m.neg, C.down, '#fff']].filter(p => p[1] > 0);
+    return '<div class="block-h">情绪倾向（' + esc(basis) + '，共 ' + m.n + ' 条，由 ' + esc(L.llm.model || '大模型') + ' 判断）</div>' +
+      '<div class="segbar" role="img" aria-label="' + parts.map(p => p[0] + ' ' + p[1] + ' 条').join('，') + '">' +
+      parts.map(p => '<span style="flex:' + p[1] + ';background:' + p[2] + ';color:' + p[3] + '" title="' + p[0] + ' ' + p[1] + ' 条">' + p[0] + ' ' + p[1] + '</span>').join('') + '</div>';
+  }
+
   /* ───────────── 0 总览 ───────────── */
   /* 同类事件的历史表现，催化日历用 */
   function hint(type) {
@@ -232,8 +241,8 @@
       '<div class="grid">' +
       card({ title: '指数看板', sub: '基日 2026-01-02 = 100，涨跌幅为日涨跌；每格标注指数性质', body: board, demo: 'live',
         src: '中证指数公司、新浪财经；自编篮子为等权，成分取标的池中纯度第 3 档及以上的公司（暂定）' }) +
-      card({ span: 8, title: '行业新闻', sub: '近 7 天，自动抓取，按关键词筛选；类别由关键词规则判定',
-        tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '动态'], state.newsTag, '新闻类别') + '</div>',
+      card({ span: 8, title: '行业新闻', sub: '近 7 天，自动抓取，按关键词筛选；' + (L.llm && L.llm.ok ? '类别和是否可能构成催化由 ' + L.llm.model + ' 判断' : '类别由关键词规则判定'),
+        tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
         body: '<ul class="news" id="news"></ul><div class="more-row"><button type="button" class="btn-more" data-more="newsMore"></button></div>',
         src: '财联社电报、东方财富个股新闻、36氪、Google DeepMind 与 NVIDIA 官方博客', demo: 'live' }) +
       card({ span: 4, title: '催化日历', sub: '每条日程附历史同类事件的表现', tools: seg('calRegion', ['全部', '国内', '国外'], state.calRegion, '地区'),
@@ -247,8 +256,9 @@
     const list = L.news.filter(n => (state.newsRegion === '全部' || n.region === state.newsRegion) && (state.newsTag === '全部' || n.tag === state.newsTag));
     const shown = state.newsMore ? list : list.slice(0, 10);
     $('#news').innerHTML = shown.map(n => '<li><time datetime="' + esc(n.t) + '">' + esc(n.t.slice(5)) + '</time><span class="tag">' + esc(n.tag) + '</span><div>' +
-      (n.url ? '<a class="news-t" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.title) + '</a>' : '<span class="news-t">' + esc(n.title) + '</span>') +
-      '<div class="news-m"><span>' + esc(n.src) + ' · ' + esc(n.region) + '</span>' + n.tk.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div></div></li>').join('') ||
+      (n.url ? '<a class="news-t" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.zh || n.title) + '</a>' : '<span class="news-t">' + esc(n.zh || n.title) + '</span>') +
+      (n.zh ? '<div class="news-o">' + esc(n.title) + '</div>' : '') +
+      '<div class="news-m"><span>' + esc(n.src) + ' · ' + esc(n.region) + '</span>' + (n.cat ? '<span class="tag tag--now">可能催化</span>' : '') + n.tk.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div></div></li>').join('') ||
       '<li class="empty">这个筛选条件下近 7 天没有新闻。</li>';
     const b = $('[data-more="newsMore"]');
     b.hidden = list.length <= 10;
@@ -272,14 +282,16 @@
       '<div class="block"><div class="block-h">雪球关注人数（万人），标的池内前 8 名；括号内为全市场排名</div>' +
       (xq.length ? barList(xq.map(x => ({ n: x.n, v: x.follow / 10000, rank: x.rank })), { nameW: 84, valW: 104, fmt: i => i.v.toFixed(1) + '<span class="muted">（' + i.rank + '）</span>' })
         : '<p class="note">本次更新没有取到雪球数据。</p>') + '</div>' +
-      '<p class="note">情绪倾向需要调用大模型判断，尚未接入；百度指数和微信指数没有免费接口。</p>';
+      '<div class="block">' + moodBar(L.mood && L.mood.cn, '近 7 天国内新闻标题') + '</div>' +
+      '<p class="note">百度指数和微信指数没有免费接口，暂缺。</p>';
   }
   function drawHn() {
     const top = L.hn.top || [];
     $('#hn').innerHTML = '<div class="chart" id="hn-chart" style="height:190px"></div>' +
       '<div class="block-h" style="margin-top:12px">近 30 天高分帖子</div>' +
-      (top.length ? '<ul class="hn">' + top.map(t => '<li><a href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(t.title) + '</a><span>' + esc(md(t.t)) + ' · ' + t.points + ' 分 · ' + t.comments + ' 评论</span></li>').join('') + '</ul>'
-        : '<p class="note">近 30 天没有达到分数门槛的相关帖子，或本次没有取到。</p>');
+      (top.length ? '<ul class="hn">' + top.map(t => '<li><a href="' + esc(t.url) + '" target="_blank" rel="noopener" title="' + esc(t.title) + '">' + esc(t.zh || t.title) + '</a><span>' + esc(md(t.t)) + ' · ' + t.points + ' 分 · ' + t.comments + ' 评论</span></li>').join('') + '</ul>'
+        : '<p class="note">近 30 天没有达到分数门槛的相关帖子，或本次没有取到。</p>') +
+      '<div class="block" style="margin-top:16px">' + moodBar(L.mood && L.mood.ov, '海外新闻与高分帖子标题') + '</div>';
     const col = [C.blue, C.amber];
     if (L.hn.series.some(s => s.data.length)) {
       mk('hn-chart', {

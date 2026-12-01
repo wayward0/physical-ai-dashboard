@@ -339,6 +339,7 @@ li.empty { display: block !important; padding: var(--s-4) 0; color: var(--ink-2)
 .bd-s { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-d { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
+.news-o { margin-top: 2px; font-size: 12.5px; color: var(--ink-3); }
 /* 日历的历史提示、海外帖子 */
 .cal-h { margin-top: 4px; padding: 4px 8px; background: var(--wash); border-radius: 4px; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
 .cal-h b { font-weight: 600; }

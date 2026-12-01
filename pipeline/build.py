@@ -15,10 +15,12 @@ import argparse
 import datetime as dt
 import inspect
 import json
+import os
 import pathlib
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
@@ -56,6 +58,26 @@ ETFS = [
     {"key": "ROBO", "name": "ROBO Global 机器人与自动化 ETF"},
 ]
 THEMES = ["世界模型", "物理AI", "机器人"]
+
+
+def _env() -> dict:
+    """读取 pipeline/.env（不进仓库）里的配置，环境变量优先。"""
+    cfg = {}
+    f = HERE / ".env"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                cfg[k.strip()] = v.strip()
+    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("DASHSCOPE_", "LLM_"))})
+    return cfg
+
+
+ENV = _env()
+LLM_KEY = ENV.get("DASHSCOPE_API_KEY", "")
+LLM_BASE = ENV.get("LLM_BASE_URL", "https://coding.dashscope.aliyuncs.com/v1")
+LLM_MODEL = ENV.get("LLM_MODEL", "qwen3.7-plus")
+LLM_STATE = {"ok": False, "model": LLM_MODEL, "note": "未配置密钥" if not LLM_KEY else ""}
 MARKETS = ["全球", "美股", "港股", "A股"]
 
 
@@ -268,6 +290,77 @@ def tag_of(title: str) -> str:
         if pat.search(title):
             return name
     return "动态"
+
+
+LLM_PROMPT = """下面是一组新闻或帖子标题。请逐条标注，只输出 JSON，格式为
+{"items":[{"id":序号,"rel":true或false,"tag":"产品|资本|市场|政策|动态","sent":"正面|中性|负面","cat":true或false,"zh":"中文翻译"}]}
+
+字段含义：
+- rel：是否与物理AI、世界模型、具身智能、机器人或智能驾驶直接相关。
+- tag：产品 = 发布、开源、量产、交付、订单；资本 = 融资、并购、上市；市场 = 股价与板块表现；政策 = 监管与产业政策；其余为动态。
+- sent：对相关行业或公司是利好（正面）、利空（负面）还是中性。
+- cat：是否可能成为股价催化，例如重要新品发布、重大订单、并购融资、政策落地。
+- zh：标题是英文时给出简洁的中文翻译；标题本身是中文时填空字符串。
+
+标题：
+"""
+
+
+def llm_annotate(titles: list[str]) -> dict[str, dict]:
+    """用大模型给标题打标签。已标注过的标题走缓存；接口不可用时返回已有缓存，调用方退回关键词规则。"""
+    cache_f = CACHE / "llm.json"
+    store = json.loads(cache_f.read_text(encoding="utf-8")) if cache_f.exists() else {}
+    todo = [t for t in dict.fromkeys(titles) if t not in store]
+    if not LLM_KEY:
+        return store
+    if not todo:
+        LLM_STATE["ok"] = True
+        return store
+    try:
+        for i in range(0, len(todo), 30):
+            batch = todo[i:i + 30]
+            body = {
+                "model": LLM_MODEL, "temperature": 0, "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": "你是严谨的财经新闻标注员，只输出 JSON。"},
+                    {"role": "user", "content": LLM_PROMPT + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(batch))},
+                ],
+            }
+            req = urllib.request.Request(LLM_BASE.rstrip("/") + "/chat/completions", data=json.dumps(body).encode("utf-8"),
+                                         headers={"Authorization": "Bearer " + LLM_KEY, "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                content = json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"]
+            m = re.search(r"\{.*\}", content, re.S)  # 有的模型会在 JSON 外包一层代码块
+            for it in json.loads(m.group(0) if m else content).get("items", []):
+                k = int(it.get("id", 0)) - 1
+                if 0 <= k < len(batch):
+                    store[batch[k]] = {
+                        "rel": bool(it.get("rel", True)),
+                        "tag": it.get("tag") if it.get("tag") in ("产品", "资本", "市场", "政策", "动态") else "动态",
+                        "sent": it.get("sent") if it.get("sent") in ("正面", "中性", "负面") else "中性",
+                        "cat": bool(it.get("cat", False)),
+                        "zh": str(it.get("zh") or "")[:120],
+                    }
+            cache_f.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
+        LLM_STATE["ok"] = True
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = json.loads(e.read().decode("utf-8")).get("error", {}).get("message", "")
+        except Exception:
+            pass
+        LLM_STATE["note"] = f"接口返回 {e.code}：{detail[:60]}"
+        ISSUES.append(f"大模型标注未生效（{LLM_STATE['note']}），新闻类别退回关键词规则，情绪倾向不显示")
+    except Exception as e:
+        LLM_STATE["note"] = type(e).__name__
+        ISSUES.append(f"大模型标注未生效（{type(e).__name__}），新闻类别退回关键词规则，情绪倾向不显示")
+    return store
+
+
+def mood(sents: list[str]) -> dict | None:
+    if not sents:
+        return None
+    return {"n": len(sents), "pos": sents.count("正面"), "neu": sents.count("中性"), "neg": sents.count("负面")}
 
 
 def fetch_news(pool: list[dict]) -> list[dict]:
@@ -549,6 +642,7 @@ def main() -> None:
 
     # 5. 新闻与舆情
     news, cn, hn = [], {"hot": [], "xq": [], "hotTotal": 0}, {"weeks": [], "series": [], "top": []}
+    moods = {"cn": None, "ov": None}
     if not args.skip_social:
         print("抓取新闻…", flush=True)
         news = fetch_news(pool)
@@ -556,6 +650,24 @@ def main() -> None:
         print("抓取舆情…", flush=True)
         cn = fetch_sentiment_cn(pool)
         hn = fetch_hn()
+        ann = llm_annotate([n["title"] for n in news] + [t["title"] for t in hn["top"]])
+        if LLM_STATE["ok"]:
+            kept = []
+            for n in news:
+                a = ann.get(n["title"])
+                if a is None:
+                    kept.append(n)
+                elif a["rel"]:
+                    kept.append(dict(n, tag=a["tag"], sent=a["sent"], cat=a["cat"], zh=a["zh"]))
+            news = kept
+            for t in hn["top"]:
+                a = ann.get(t["title"])
+                if a:
+                    t.update(sent=a["sent"], zh=a["zh"])
+            moods = {
+                "cn": mood([n["sent"] for n in news if n["region"] == "国内" and "sent" in n]),
+                "ov": mood([n["sent"] for n in news if n["region"] == "海外" and "sent" in n] + [t["sent"] for t in hn["top"] if "sent" in t]),
+            }
 
     # 标的最新行情，供标的池表格使用
     for p in pool:
@@ -580,6 +692,8 @@ def main() -> None:
         "news": news,
         "cn": cn,
         "hn": hn,
+        "mood": moods,
+        "llm": LLM_STATE,
         "issues": ISSUES,
     }
     js = "/* 由 pipeline/build.py 生成，请勿手工修改 */\nwindow.LIVE = " + json.dumps(out, ensure_ascii=False, separators=(",", ":")) + ";\n"
