@@ -244,8 +244,7 @@
     const v = x => (x == null ? '—' : '<span class="' + dir(x) + '">' + pct(x, 1) + '</span>');
     const rows = table([
       { k: 'n', t: b.composite ? '组成' : '成分', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' },
-      { k: 'cat', t: '研报给出的分类' },
-      { k: 'reps', t: '依据（点击看研报原文）', f: r => r.reps.length ? '<div class="chips">' + r.reps.map(repChip).join('') + '</div>' : '<span class="muted">—</span>' },
+      { k: 'cat', t: '分类' },
       { k: 'day', t: '日涨跌', num: true, f: r => v(r.day) }, { k: 'm1', t: '近一月', num: true, f: r => v(r.m1) },
       { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) + (r.since ? '<span class="muted" title="' + esc(r.since) + ' 上市，从上市首日起算"> 上市以来</span>' : '') }
     ].concat(L.val.ok && !b.composite ? [{ k: 'main', t: '采用的倍数', cls: 'nowrap', f: r => mainCell(r) }, { k: 'pct', t: '市销率三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }] : []), state.idxMore ? b.members : b.members.slice(0, 10)) +
@@ -271,11 +270,10 @@
     const board = '<div class="bd-scroll"><div class="board"><div class="bd-h"></div>' + markets.map(m => '<div class="bd-h">' + m + '</div>').join('') +
       themes.map(t => '<div class="bd-t">' + t + '</div>' + markets.map(m => boardCell(L.board.find(b => b.theme === t && b.market === m))).join('')).join('') + '</div></div>';
 
-    const orgs = Object.keys(L.reports).map(k => L.reports[k].org).filter((v, i, a) => a.indexOf(v) === i).length;
     el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '三个主题在四个市场的指数、最新新闻、接下来的催化和国内外舆情。') +
       '<div class="grid">' +
-      card({ title: '指数看板', sub: '基日 2026-01-02 = 100；点击任意一格，下方显示该指数的成分、走势和入选依据', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
-        src: '成分依据 ' + orgs + ' 家券商的 ' + Object.keys(L.reports).length + ' 篇研报；行情来自新浪财经' }) +
+      card({ title: '指数看板', sub: '基日 2026-01-02 = 100；点击任意一格，下方显示该指数的成分和走势', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
+        src: '新浪财经（行情）' + (L.val.ok ? '、iFinD（估值）' : '') }) +
       card({ span: 8, title: '行业新闻', sub: '近 7 天，自动抓取，按关键词筛选；' + (L.llm && L.llm.ok ? '类别和是否可能构成催化由 ' + L.llm.model + ' 判断' : '类别由关键词规则判定'),
         tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
         body: '<ul class="news" id="news"></ul><div class="more-row"><button type="button" class="btn-more" data-more="newsMore"></button></div>',
