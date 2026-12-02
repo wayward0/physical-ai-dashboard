@@ -350,6 +350,9 @@ button.bd-cell:focus-visible { outline-offset: -2px; border-radius: 0; }
 .stats--4 { grid-template-columns: repeat(4, auto); gap: var(--s-6); margin: 0; }
 .idx-detail .tbl-wrap { margin: var(--s-3) 0 0; padding: 0; }
 a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: none; }
+.vs td { vertical-align: top; }
+.vs-p { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vs-s { margin-top: 2px; font-size: 12.5px; color: var(--ink-2); }
 /* 日历的历史提示、海外帖子 */
 .cal-h { margin-top: 4px; padding: 4px 8px; background: var(--wash); border-radius: 4px; font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
 .cal-h b { font-weight: 600; }

@@ -32,6 +32,9 @@ import pandas as pd
 warnings.filterwarnings("ignore")
 import akshare as ak  # noqa: E402
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ifind  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HERE = ROOT / "pipeline"
 CACHE = HERE / "cache"
@@ -531,6 +534,60 @@ def fetch_hn() -> dict:
     return {"weeks": [w.strftime("%m-%d") for w in weeks], "series": [{"q": q, "data": series[q]} for q in queries], "top": top[:8]}
 
 
+# ───────────────────────── 估值 ─────────────────────────
+def median(xs):
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def build_valuation(pool: list[dict], board: list[dict]) -> dict:
+    """口径见《看板修改方案》3.4：盈利且覆盖机构不少于 3 家用预测市盈率，否则用市销率 TTM。
+    分位统一按近三年市销率 TTM 计算：免费账号取不到预测市盈率的历史序列，而市销率对亏损公司也有意义。"""
+    key = ENV.get("IFIND_MCP_KEY", "")
+    if not key:
+        ISSUES.append("未配置 iFinD 密钥，估值模块不显示")
+        return {"ok": False}
+    ifd = ifind.IFind(key, CACHE, ISSUES)
+    try:
+        snap = ifind.snapshot(ifd, pool)
+    except Exception as e:
+        ISSUES.append(f"iFinD 估值快照取数失败（{type(e).__name__}: {str(e)[:50]}）")
+        return {"ok": False}
+    rows = []
+    for i, p in enumerate(pool, 1):
+        k = ifind.match_key(ifind.ifind_code(p["m"], p["c"]))
+        d = snap.get(k, {})
+        hist = ifind.ps_history(ifd, p)
+        print(f"  估值 [{i}/{len(pool)}] {p['n']}: {'有' if d else '无'}快照，历史 {len(hist)} 点", flush=True)
+        use_fpe = p["m"] == "A股" and (d.get("fpe1") or 0) > 0 and (d.get("nA") or 0) >= 3
+        rows.append({
+            "n": p["n"], "c": p["c"], "m": p["m"], "themes": p["themes"], "control": p["control"],
+            "cap": r1(d.get("cap"), 1), "cur": d.get("cur", ""), "pe": r1(d.get("pe"), 1), "ps": r1(d.get("ps"), 2),
+            "fpe1": r1(d.get("fpe1"), 1), "fpe2": r1(d.get("fpe2"), 1), "nA": int(d["nA"]) if d.get("nA") is not None else None,
+            "main": "预测市盈率" if use_fpe else "市销率", "mainV": r1(d.get("fpe1") if use_fpe else d.get("ps"), 1),
+            "pct": ifind.percentile(hist, d.get("ps")), "hist": [[h[0], r1(h[1], 2)] for h in hist[::2]],
+        })
+    by = {r["n"]: r for r in rows}
+    summary = []
+    for b in board:
+        if b.get("level") is None or b.get("composite"):
+            continue
+        ms = [by[m["n"]] for m in b["members"] if m["n"] in by]
+        fp = [r["fpe1"] for r in ms if r["main"] == "预测市盈率"]
+        summary.append({"theme": b["theme"], "market": b["market"], "n": len(ms),
+                        "medPct": r1(median([r["pct"] for r in ms]), 0), "nPct": sum(1 for r in ms if r["pct"] is not None),
+                        "medFpe": r1(median(fp), 1), "nFpe": len(fp), "medPs": r1(median([r["ps"] for r in ms]), 1)})
+        for m in b["members"]:  # 指数详情里的成分表也显示估值
+            r = by.get(m["n"])
+            if r:
+                m.update(main=r["main"], mainV=r["mainV"], pct=r["pct"])
+    print(f"  iFinD 本次调用 {ifd.calls} 次", flush=True)
+    return {"ok": True, "asOf": dt.date.today().isoformat(), "rows": rows, "summary": summary, "calls": ifd.calls}
+
+
 # ───────────────────────── 主流程 ─────────────────────────
 def main() -> None:
     global REFRESH
@@ -712,6 +769,9 @@ def main() -> None:
         p["reps"] = list(dict.fromkeys(x["rep"] for x in p["in"]))
         p["cats"] = list(dict.fromkeys(x["cat"] for x in p["in"]))
 
+    # 6. 估值（iFinD）：当前倍数、一致预期、近三年市销率分位
+    val = build_valuation(pool, board)
+
     out = {
         "generatedAt": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "asOf": as_of,
@@ -731,6 +791,7 @@ def main() -> None:
         "cn": cn,
         "hn": hn,
         "mood": moods,
+        "val": val,
         "llm": LLM_STATE,
         "issues": ISSUES,
     }

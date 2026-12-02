@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   const D = window.DASH;
-  const L = window.LIVE || { board: [], chart: { dates: [], full: [], series: [] }, pool: [], events: [], cells: [], types: [], rankings: {}, reports: {}, rule: '', calendar: [], news: [], cn: { hot: [], xq: [] }, hn: { weeks: [], series: [], top: [] }, mood: {}, llm: {}, issues: ['未找到 live.js，请先运行 pipeline/build.py'], bench: {}, asOf: '' };
+  const L = window.LIVE || { board: [], chart: { dates: [], full: [], series: [] }, pool: [], events: [], cells: [], types: [], rankings: {}, reports: {}, rule: '', calendar: [], news: [], cn: { hot: [], xq: [] }, hn: { weeks: [], series: [], top: [] }, mood: {}, llm: {}, val: { ok: false }, issues: ['未找到 live.js，请先运行 pipeline/build.py'], bench: {}, asOf: '' };
 
   /* ───────────── 工具 ───────────── */
   const $ = (s, r) => (r || document).querySelector(s);
@@ -30,6 +30,7 @@
     newsRegion: '全部', newsTag: '全部', newsMore: false, calRegion: '全部',
     track: '全部', region: '全部', playerMore: false, landRegion: '全部',
     mkt: '全部', layer: '全部',
+    valTheme: '全部', valMkt: '全部', valMore: false,
     win: '1D', evType: '全部', picker: false, idx: '物理AI|A股', idxMore: false,
     sel: Array.isArray(savedSel) && savedSel.every(i => L.pool[i]) && savedSel.length ? savedSel : defaultSel(),
     cell: null, tl: null
@@ -129,6 +130,7 @@
     if (k === true) return '<span class="tag tag--demo">演示数据</span>';
     if (k === 'part') return '<span class="tag tag--demo">部分演示</span>';
     if (k === 'live') return '<span class="tag tag--live">实际数据 · ' + md(L.asOf) + '</span>';
+    if (k === 'ifind') return '<span class="tag tag--live">iFinD · ' + md(L.val.asOf) + '</span>';
     if (k === 'manual') return '<span class="tag">人工维护</span>';
     if (k === 'method') return '<span class="tag">口径说明</span>';
     return '<span class="tag">公开资料</span>';
@@ -246,7 +248,7 @@
       { k: 'reps', t: '依据（点击看研报原文）', f: r => r.reps.length ? '<div class="chips">' + r.reps.map(repChip).join('') + '</div>' : '<span class="muted">—</span>' },
       { k: 'day', t: '日涨跌', num: true, f: r => v(r.day) }, { k: 'm1', t: '近一月', num: true, f: r => v(r.m1) },
       { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) + (r.since ? '<span class="muted" title="' + esc(r.since) + ' 上市，从上市首日起算"> 上市以来</span>' : '') }
-    ], state.idxMore ? b.members : b.members.slice(0, 10)) +
+    ].concat(L.val.ok && !b.composite ? [{ k: 'main', t: '采用的倍数', cls: 'nowrap', f: r => mainCell(r) }, { k: 'pct', t: '市销率三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }] : []), state.idxMore ? b.members : b.members.slice(0, 10)) +
       (b.members.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="idxMore">' + (state.idxMore ? '收起' : '显示全部 ' + b.members.length + ' 只成分') + '</button></div>' : '');
     const usNote = b.market === '美股' ? '研报没有把美股公司列为推荐标的，这里的成分是研报正文重点论述的公司，数量较少。' : '';
     const method = b.composite
@@ -514,6 +516,45 @@
   on.mkt = drawStocks;
   on.layer = () => { drawChain(); drawStocks(); };
 
+  /* ───────────── 估值（iFinD） ───────────── */
+  const mult = v => (v == null ? '—' : v < 0 ? '<span class="muted">亏损</span>' : v >= 1000 ? Math.round(v) + '' : v.toFixed(1));
+  const pctBar = v => (v == null ? '<span class="muted" title="上市不足一年或历史样本不足">—</span>'
+    : '<span class="cellbar" title="近三年市销率分位"><i style="width:' + v + '%;background:' + (v >= 80 ? C.up : v <= 20 ? C.down : C.blue) + '"></i></span>' + Math.round(v));
+  const mainCell = r => (r.mainV == null ? '—' : '<span class="muted">' + (r.main === '预测市盈率' ? '预测PE ' : 'PS ') + '</span>' + mult(r.mainV));
+  function valSummary() {
+    const themes = ['世界模型', '物理AI', '机器人'], mk3 = ['美股', '港股', 'A股'];
+    const cell = (t, m) => {
+      const x = L.val.summary.find(y => y.theme === t && y.market === m);
+      if (!x) return '<td class="muted">—</td>';
+      return '<td><div class="vs-p">' + pctBar(x.medPct) + '</div><div class="vs-s">市销率中位数 ' + mult(x.medPs) + (x.medFpe != null ? '　预测PE中位数 ' + mult(x.medFpe) + '（' + x.nFpe + ' 只）' : '') + '</div></td>';
+    };
+    return '<div class="tbl-wrap"><table class="tbl vs"><thead><tr><th scope="col">指数</th>' + mk3.map(m => '<th scope="col">' + m + '</th>').join('') + '</tr></thead><tbody>' +
+      themes.map(t => '<tr><td class="strong nowrap">' + t + '</td>' + mk3.map(m => cell(t, m)).join('') + '</tr>').join('') + '</tbody></table></div>' +
+      '<p class="note">格内数字为成分股近三年市销率分位的中位数：越接近 100 越贵，越接近 0 越便宜；红色 ≥80，绿色 ≤20。</p>';
+  }
+  function drawVal() {
+    const box = $('#val'); if (!box) return;
+    const list = L.val.rows.filter(r => (state.valMkt === '全部' || r.m === state.valMkt) &&
+      (state.valTheme === '全部' || (state.valTheme === '对照组' ? r.control : r.themes.indexOf(state.valTheme) > -1)))
+      .sort((a, b) => (b.pct == null ? -1 : b.pct) - (a.pct == null ? -1 : a.pct));
+    const shown = state.valMore ? list : list.slice(0, 15);
+    box.innerHTML = '<div class="filters"><div class="f-group"><span class="f-label">指数</span>' + seg('valTheme', ['全部', '世界模型', '物理AI', '机器人', '对照组'], state.valTheme, '指数') + '</div>' +
+      '<div class="f-group"><span class="f-label">市场</span>' + seg('valMkt', ['全部', 'A股', '港股', '美股'], state.valMkt, '市场') + '</div><span class="f-label">共 ' + list.length + ' 只，按分位从高到低</span></div>' +
+      table([
+        { k: 'n', t: '标的', cls: 'strong nowrap' }, { k: 'm', t: '市场', cls: 'nowrap' },
+        { k: 'cap', t: '总市值（亿）', num: true, f: r => (r.cap == null ? '—' : num(r.cap, r.cap < 100 ? 1 : 0) + '<span class="muted"> ' + esc(r.cur === '人民币' ? '' : r.cur) + '</span>') },
+        { k: 'pe', t: '市盈率 TTM', num: true, f: r => mult(r.pe) }, { k: 'ps', t: '市销率 TTM', num: true, f: r => mult(r.ps) },
+        { k: 'fpe1', t: '预测PE 2026E', num: true, f: r => (r.m === 'A股' ? mult(r.fpe1) : '<span class="muted" title="港美股的一致预期在免费试用账号下取不全">—</span>') },
+        { k: 'fpe2', t: '2027E', num: true, f: r => (r.m === 'A股' ? mult(r.fpe2) : '<span class="muted">—</span>') },
+        { k: 'nA', t: '机构家数', num: true, f: r => (r.nA == null ? '<span class="muted">—</span>' : r.nA) },
+        { k: 'main', t: '采用的倍数', cls: 'nowrap', f: mainCell },
+        { k: 'hist', t: '近三年市销率', f: r => spark(r.hist.map(h => h[1]), 84, 22, '近三年市销率走势') },
+        { k: 'pct', t: '三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }
+      ], shown) +
+      (list.length > 15 ? '<div class="more-row"><button type="button" class="btn-more" data-more="valMore">' + (state.valMore ? '收起' : '显示全部 ' + list.length + ' 只') + '</button></div>' : '');
+  }
+  on.valTheme = on.valMkt = () => { state.valMore = false; drawVal(); };
+
   /* ───────────── 3 事件与市场 ───────────── */
   const winKey = () => ({ '1D': 'd1', '5D': 'd5', '20D': 'd20' }[state.win]);
   function renderMarket(el) {
@@ -522,10 +563,12 @@
       { k: 'k', t: '指标', cls: 'strong nowrap' }, { k: 'def', t: '统计口径' }, { k: 'src', t: '数据源' },
       { k: 'status', t: '接入状态', f: r => '<span class="rev ' + (r.status.indexOf('已接入') > -1 ? 'rev--yes' : '') + '">' + esc(r.status) + '</span>' }
     ], D.heatDefs) + '<p class="note">关键词：' + esc(D.keywords) + '。修改关键词会让前后数据不可比，每次变更都留记录。</p>';
-    const valDefs = table([{ k: 'c', t: '情形', cls: 'strong' }, { k: 'm', t: '采用的指标' }, { k: 'src', t: '数据源' }], D.valDefs) +
-      '<ul class="rules"><li>图上比较的是历史分位：当前值在该股自身近三年取值中的百分位。不同公司采用的指标不同，倍数不能直接比，分位可以。</li>' +
-      '<li>上市不足一年的不计算分位。港股和美股的一致预期没有免费来源，接入 iFinD 或 Wind 之前统一用近 12 个月口径。</li>' +
-      '<li>个股热度分位需要先积累一段时间的热度数据，所以原来的“热度与估值”散点图暂时撤下。</li></ul>';
+    const valDefs = '<div class="block" style="margin-top:24px"><div class="block-h">口径</div>' + table([{ k: 'c', t: '情形', cls: 'strong' }, { k: 'm', t: '采用的倍数' }, { k: 'src', t: '数据源' }], D.valDefs) +
+      '<ul class="rules"><li>“采用的倍数”按上表选择：A 股盈利且覆盖机构不少于 3 家用 2026E 预测市盈率，其余用市销率 TTM。</li>' +
+      '<li>三年分位统一按市销率 TTM 计算，不跟随“采用的倍数”：免费试用账号取不到预测市盈率的历史序列，而市销率对亏损公司也有意义。分位是当前值在该股自身近三年取值中的百分位，所以不同公司之间可以比较。</li>' +
+      '<li>iFinD 对三年序列返回约 100 个采样点，分位按这些采样点计算；上市不足一年的不计算分位。</li>' +
+      '<li>2026E、2027E 对应 iFinD 的 FY1、FY2。港股和美股的一致预期在当前账号下取不全，只展示 TTM 倍数。港股、美股市值分别为港元、美元。</li>' +
+      '<li>个股热度分位需要先积累一段时间的热度数据，所以原来的“热度与估值”散点图暂时撤下。</li></ul></div>';
     const b = L.bench;
 
     el.innerHTML = pageHead('03', '事件与市场', '事件有没有被定价', '把每次发布和交易放到同一张表里，看哪些标的当天有反应、反应能不能留住。') +
@@ -540,11 +583,13 @@
       card({ title: '三地涨跌排行', sub: '标的池内近一月（21 个交易日）涨跌幅，各取前 5 名和后 3 名', body: '<div class="rank-grid">' + rank + '</div>', demo: 'live', src: '新浪财经' }) +
       card({ no: '3.3', title: '相关板块指数', sub: '2026-01-02 = 100，日度', body: '<div class="chart" id="idx" style="height:340px"></div><div class="legend-n" id="idx-ev"></div>' +
         '<p class="note">物理AI为总览页的 A 股物理AI指数。算力没有找到合适的中证指数，暂用云计算与大数据指数代替，待定。</p>', demo: 'live', src: '中证指数公司；物理AI指数由新浪财经行情计算' }) +
-      card({ no: '3.4', span: 7, title: '事件热度：口径与接入状态', sub: '四个指标各自怎么统计、数据从哪来', body: heatDefs, demo: 'method', src: '《看板修改方案》3.3' }) +
-      card({ no: '3.5', span: 5, title: '估值口径', sub: '数据尚未接入，先确定算法', body: valDefs, demo: 'method', src: '《看板修改方案》3.4' }) +
+      (L.val.ok
+        ? card({ no: '3.4', title: '估值', sub: '当前倍数、一致预期与近三年市销率分位；先看各指数的整体位置，再看个股', body: valSummary() + '<div id="val" style="margin-top:20px"></div>' + valDefs, demo: 'ifind', src: 'iFinD（同花顺），' + L.val.asOf + ' 取数' })
+        : card({ no: '3.4', title: '估值口径', sub: 'iFinD 数据本次未取到，先展示算法', body: valDefs, demo: 'method', src: '《看板修改方案》3.4' })) +
+      card({ no: '3.5', title: '事件热度：口径与接入状态', sub: '四个指标各自怎么统计、数据从哪来', body: heatDefs, demo: 'method', src: '《看板修改方案》3.3' }) +
       '</div>';
 
-    drawPicker(); drawMatrix(); drawCell(); drawTypes();
+    drawPicker(); drawMatrix(); drawCell(); drawTypes(); if (L.val.ok) drawVal();
 
     const col = [C.blue, C.amber, C.rose, C.teal];
     const s = L.chart.series.map((x, i) => lineSeries(x.name.split('（')[0], x.data, col[i], { endLabel: { show: true, formatter: '{a}', color: C.ink, fontSize: 12, fontFamily: FONT, distance: 6 }, labelLayout: { moveOverlap: 'shiftY' } }));
@@ -821,7 +866,7 @@
     if (more) {
       const k = more.dataset.more;
       state[k] = !state[k];
-      ({ newsMore: drawNews, playerMore: drawPlayers, idxMore: drawIndex }[k])();
+      ({ newsMore: drawNews, playerMore: drawPlayers, idxMore: drawIndex, valMore: drawVal }[k])();
     }
   });
 
