@@ -242,3 +242,99 @@ def percentile(hist: list[list], current: float | None, min_days: int = 365, min
     if len(vals) < min_pts or current <= 0:
         return None
     return round(sum(1 for v in vals if v <= current) / len(vals) * 100, 1)
+
+
+def latest_period(market: str, today: dt.date | None = None) -> str:
+    """按法定披露截止日推算已披露的最新报告期。A 股：一季报和年报 4 月底、中报 8 月底、三季报 10 月底；
+    港股：中报 8 月底、年报 3 月底。美股财年各不相同，单独查询。"""
+    t = today or dt.date.today()
+    y, m = t.year, t.month
+    if market == "A股":
+        return f"{y}-09-30" if m >= 11 else f"{y}-06-30" if m >= 9 else f"{y}-03-31" if m >= 5 else f"{y - 1}-09-30"
+    return f"{y}-06-30" if m >= 9 else f"{y - 1}-12-31" if m >= 4 else f"{y - 1}-06-30"
+
+
+FIN_FIELDS = "营业收入、营业收入同比增长率、销售毛利率、归属于母公司股东的净利润、研发费用"
+
+
+def financials(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
+    """最新报告期的营收、增速、毛利率、归母净利润、研发费用，按 match_key 返回。缓存 7 天。"""
+    f = ifd.cache / "financials.json"
+    hit = _cached(f, 24 * 7)
+    if hit is not None:
+        return hit
+    out: dict[str, dict] = {}
+
+    def absorb(md: str, period: str = ""):
+        for r in parse_tables(md):
+            k = match_key(r.get("证券代码", ""))
+            if not k:
+                continue
+            d = out.setdefault(k, {})
+            per = r.get("最新报告期") or r.get("日期") or ""
+            if re.fullmatch(r"\d{8}", per):
+                d["period"] = f"{per[:4]}-{per[4:6]}-{per[6:]}"
+            elif period and "period" not in d:
+                d["period"] = period
+            if r.get("记账本位币"):
+                d["cur"] = r["记账本位币"]
+            for name, pats in {"rev": [r"^营业收入（"], "revYoy": [r"^营业收入\(同比"], "gm": [r"毛利率"],
+                               "np": [r"^归属于?母公司.*净利润（"], "rd": [r"^研发费用（"], "rdr": [r"研发费用／营业总收入"]}.items():
+                v, h = col(r, *pats)
+                if v is not None:
+                    d[name] = to_yi(v, h) if name in ("rev", "np", "rd") else v
+
+    plan = [("A股", "stock", "get_stock_financials"), ("港股", "global_stock", "global_stock_financial"), ("美股", "global_stock", "global_stock_financial")]
+    for market, server, tool in plan:
+        items = [s for s in stocks if s["m"] == market]
+        for i in range(0, len(items), 5):
+            grp = items[i:i + 5]
+            codes = "、".join(ifind_code(s["m"], s["c"]) for s in grp)
+            try:
+                if market == "美股":
+                    absorb(ifd.ask(server, tool, f"{codes}的最新报告期"))
+                    absorb(ifd.ask(server, tool, f"{codes}的最新报告期{FIN_FIELDS}"))
+                else:
+                    per = latest_period(market)
+                    absorb(ifd.ask(server, tool, f"{codes}的{per}{FIN_FIELDS}"), per)
+            except Exception as e:
+                ifd.issues.append(f"iFinD 财务数据有一批取数失败（{type(e).__name__}）")
+    for d in out.values():  # 港美股没有直接给研发费用率时自己算
+        if d.get("rdr") is None and d.get("rd") and d.get("rev"):
+            d["rdr"] = d["rd"] / d["rev"] * 100
+    if out:
+        f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def ipo_info(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
+    """首发日期、发行价、募资额。缓存 30 天。"""
+    f = ifd.cache / "ipo.json"
+    hit = _cached(f, 24 * 30)
+    if hit is not None:
+        return hit
+    out: dict[str, dict] = {}
+    for s in stocks:
+        server, tool, q = (("stock", "get_stock_events", "的首发上市日期、首发价格、首发募集资金") if s["m"] == "A股"
+                           else ("global_stock", "global_stock_events", "的IPO上市日期、发行价格、募集资金总额"))
+        try:
+            md = ifd.ask(server, tool, ifind_code(s["m"], s["c"]) + q)
+        except Exception as e:
+            ifd.issues.append(f"{s['n']} 的 IPO 数据取数失败（{type(e).__name__}）")
+            continue
+        d = out.setdefault(match_key(ifind_code(s["m"], s["c"])), {"cur": "人民币" if s["m"] == "A股" else ""})
+        for r in parse_tables(md):
+            day = r.get("首发上市日期") or r.get("上市日期") or ""
+            if re.fullmatch(r"\d{8}", day):
+                d["d"] = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+            v, _ = col(r, r"发行价格|首发价格")
+            if v is not None:
+                d["price"] = v
+            v, h = col(r, r"募集资金")
+            if v is not None:
+                d["raise"] = to_yi(v, h if "单位：亿" not in h else "单位：亿元")
+            if r.get("货币种类"):
+                d["cur"] = r["货币种类"]
+    if out:
+        f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out

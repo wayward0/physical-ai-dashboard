@@ -588,6 +588,115 @@ def build_valuation(pool: list[dict], board: list[dict]) -> dict:
     return {"ok": True, "asOf": dt.date.today().isoformat(), "rows": rows, "summary": summary, "calls": ifd.calls}
 
 
+# ───────────────────────── 基本面 ─────────────────────────
+def fetch_fx() -> dict:
+    """美元计价的汇率：1 单位外币 = 多少美元。来源为中国外汇交易中心即期报价（经 AkShare）。"""
+    f = CACHE / "fx.json"
+    if f.exists() and time.time() - f.stat().st_mtime < 20 * 3600:
+        return json.loads(f.read_text())
+    try:
+        df = ak.fx_spot_quote()
+        mid = {r["货币对"]: (float(r["买报价"]) + float(r["卖报价"])) / 2 for _, r in df.iterrows() if pd.notna(r["买报价"])}
+        usd_cny = mid["USD/CNY"]
+        fx = {"USD": 1.0, "CNY": round(1 / usd_cny, 6), "HKD": round(mid["HKD/CNY"] / usd_cny, 6), "usdcny": round(usd_cny, 4),
+              "asOf": dt.date.today().isoformat(), "src": "中国外汇交易中心即期报价"}
+        f.write_text(json.dumps(fx))
+        return fx
+    except Exception as e:
+        ISSUES.append(f"汇率取数失败（{type(e).__name__}），融资并购图按上次汇率折算")
+        return json.loads(f.read_text()) if f.exists() else {"USD": 1.0, "CNY": None, "HKD": None}
+
+
+def segments_of(code: str) -> pd.DataFrame | None:
+    """东方财富主营构成，缓存 30 天。"""
+    d = CACHE / "zygc"
+    d.mkdir(exist_ok=True)
+    f = d / f"{code}.csv"
+    if f.exists() and time.time() - f.stat().st_mtime < 30 * 86400:
+        return pd.read_csv(f, dtype={"股票代码": str})
+    pre = ("SH" if code[0] in "69" else "BJ" if code[0] in "48" else "SZ") + code
+    try:
+        df = ak.stock_zygc_em(symbol=pre)
+        df.to_csv(f, index=False)
+        time.sleep(1.0)
+        return df
+    except Exception as e:
+        ISSUES.append(f"{code} 主营构成取数失败（{type(e).__name__}）")
+        return pd.read_csv(f, dtype={"股票代码": str}) if f.exists() else None
+
+
+def tier_of(share: float | None) -> int | None:
+    if share is None:
+        return None
+    return 5 if share >= 50 else 4 if share >= 20 else 3 if share >= 5 else 2 if share > 0 else 1
+
+
+def build_fundamentals(pool: list[dict], px: dict) -> dict:
+    res: dict = {"fx": fetch_fx(), "fin": {"ok": False}, "ipo": [], "purity": {"ok": False}}
+    members = [p for p in pool if not p["control"]]
+
+    # 财务与 IPO（iFinD）
+    key = ENV.get("IFIND_MCP_KEY", "")
+    fin_map: dict = {}
+    if key:
+        ifd = ifind.IFind(key, CACHE, ISSUES)
+        fin_map = ifind.financials(ifd, members)
+        rows = []
+        for p in members:
+            d = fin_map.get(ifind.match_key(ifind.ifind_code(p["m"], p["c"])), {})
+            if d:
+                rows.append({"n": p["n"], "c": p["c"], "m": p["m"], "themes": p["themes"], "period": d.get("period", ""),
+                             "cur": d.get("cur", "人民币" if p["m"] == "A股" else ""),
+                             **{k: r1(d.get(k), 2) for k in ("rev", "revYoy", "gm", "np", "rd", "rdr")}})
+        res["fin"] = {"ok": bool(rows), "rows": rows, "asOf": dt.date.today().isoformat()}
+        targets = [p for p in pool if p["n"] in ("群核科技", "宇树科技")]
+        info = ifind.ipo_info(ifd, targets)
+        for p in targets:
+            d = info.get(ifind.match_key(ifind.ifind_code(p["m"], p["c"])), {})
+            df = px.get(p["id"])
+            day1 = None
+            if d.get("price") and df is not None and d.get("d") and df["date"].iloc[0] == d["d"]:
+                day1 = r1((df["close"].iloc[0] / d["price"] - 1) * 100, 1)
+            res["ipo"].append({"n": p["n"], "m": p["m"], "d": d.get("d", ""), "price": d.get("price"), "raise": r1(d.get("raise"), 2),
+                               "cur": d.get("cur", ""), "day1": day1})
+        print(f"  iFinD 基本面调用 {ifd.calls} 次", flush=True)
+
+    # 业务纯度：A 股成分的主营构成 + 人工认定的相关分部
+    seg_cfg = json.loads((HERE / "segments.json").read_text(encoding="utf-8"))
+    rows = []
+    for p in [x for x in pool if x["m"] == "A股" and (not x["control"] or x["n"] == "天娱数科")]:
+        df = segments_of(p["c"])
+        row = {"n": p["n"], "c": p["c"], "themes": p["themes"], "status": "nodata", "share": None, "rel": None, "tier": None,
+               "segs": [], "period": "", "note": ""}
+        if p["n"] == "天娱数科":
+            row.update(status="clarified", tier=0, note="公司公告澄清无物理AI相关收入")
+        if df is not None and len(df):
+            df["报告日期"] = df["报告日期"].astype(str)
+            latest = df["报告日期"].max()
+            cur = df[df["报告日期"] == latest]
+            kinds = [k for k in ("按产品分类", "按行业分类") if (cur["分类类型"] == k).any()]
+            if kinds and row["status"] != "clarified":
+                seg = cur[cur["分类类型"] == kinds[0]]
+                cfg = seg_cfg["map"].get(p["c"])
+                names = set(cfg["rel"]) if cfg else set()
+                segs = [[r["主营构成"], r1(r["主营收入"] / 1e8, 2), r["主营构成"] in names] for _, r in seg.iterrows()]
+                total = sum(x[1] for x in segs if x[1] and x[1] > 0)
+                relv = sum(x[1] for x in segs if x[2])
+                row.update(period=latest, kind=kinds[0], segs=segs, note=(cfg or {}).get("note", ""))
+                if cfg and not any(x[2] for x in segs):
+                    row.update(status="changed", note="分部名称已变化，待重新核对")
+                else:
+                    share = r1(relv / total * 100, 1) if total else None
+                    row.update(status="ok" if relv > 0 else "none", share=share if relv > 0 else 0.0, rel=r1(relv, 2), tier=tier_of(share if relv > 0 else 0.0))
+            elif row["status"] != "clarified":
+                row.update(status="nodisclose", period=latest, note="只按地区披露，没有产品或行业分部")
+        f = fin_map.get(ifind.match_key(ifind.ifind_code("A股", p["c"])), {})
+        row["revYoy"] = r1(f.get("revYoy"), 1)
+        rows.append(row)
+    res["purity"] = {"ok": bool(rows), "rows": rows, "rule": seg_cfg["rule"]}
+    return res
+
+
 # ───────────────────────── 主流程 ─────────────────────────
 def main() -> None:
     global REFRESH
@@ -771,6 +880,8 @@ def main() -> None:
 
     # 6. 估值（iFinD）：当前倍数、一致预期、近三年市销率分位
     val = build_valuation(pool, board)
+    # 7. 基本面：财务（iFinD）、IPO（iFinD）、汇率、业务纯度（东方财富主营构成）
+    fund = build_fundamentals(pool, px)
 
     out = {
         "generatedAt": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -792,6 +903,7 @@ def main() -> None:
         "hn": hn,
         "mood": moods,
         "val": val,
+        **fund,
         "llm": LLM_STATE,
         "issues": ISSUES,
     }
