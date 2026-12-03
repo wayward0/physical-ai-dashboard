@@ -234,6 +234,9 @@
   };
   /* 标的的入选依据，一句话 */
   const why = p => (p.control ? '对照组：' + p.note : p.cats.join('；'));
+  /* “深度分析”按钮：跳到深度分析页并选中该公司（或该事件 × 标的） */
+  const poolIdx = (c, m) => L.pool.findIndex(p => p.c === c && (!m || p.m === m));
+  const deepBtn = (i, e) => (i < 0 ? '' : '<button type="button" class="btn-deep" data-deep="' + i + '"' + (e != null ? ' data-deep-ev="' + e + '"' : '') + '>深度分析</button>');
   function boardCell(b) {
     if (!b || b.level == null) return '<div class="bd-cell bd-empty">无数据</div>';
     const key = b.theme + '|' + b.market;
@@ -255,7 +258,8 @@
       { k: 'cat', t: '分类' },
       { k: 'day', t: '日涨跌', num: true, f: r => v(r.day) }, { k: 'm1', t: '近一月', num: true, f: r => v(r.m1) },
       { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) + (r.since ? '<span class="muted" title="' + esc(r.since) + ' 上市，从上市首日起算"> 上市以来</span>' : '') }
-    ].concat(L.val.ok && !b.composite ? [{ k: 'main', t: '采用的倍数', cls: 'nowrap', f: r => mainCell(r) }, { k: 'pct', t: '市销率三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }] : []), state.idxMore ? b.members : b.members.slice(0, 10)) +
+    ].concat(L.val.ok && !b.composite ? [{ k: 'main', t: '采用的倍数', cls: 'nowrap', f: r => mainCell(r) }, { k: 'pct', t: '市销率三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }] : [])
+      .concat(b.composite ? [] : [{ k: 'dp', t: '', f: r => deepBtn(poolIdx(r.c, b.market)) }]), state.idxMore ? b.members : b.members.slice(0, 10)) +
       (b.members.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="idxMore">' + (state.idxMore ? '收起' : '显示全部 ' + b.members.length + ' 只成分') + '</button></div>' : '');
     const desc = b.composite ? '美股、港股、A 股三个' + b.theme + '指数的合成。' + INDEX_DESC[b.theme] : INDEX_DESC[b.theme];
     box.innerHTML = '<div class="idx-h"><div><h3>' + esc(b.name) + '</h3><p class="sub">' + (b.composite ? '由三个分市场指数组成' : '成分 ' + b.n + ' 只') + ' · 截至 ' + esc(b.asOf) + '</p></div>' +
@@ -502,7 +506,8 @@
         { k: 'l', t: '环节', f: r => '<span class="tag tag--blue">' + esc(r.l) + '</span>' },
         { k: 'themes', t: '所属指数', f: r => r.themes.length ? '<div class="chips">' + r.themes.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div>' : '<span class="muted">对照组，不进指数</span>' },
         { k: 'cats', t: '分类', f: r => (r.control ? '<span class="muted">' + esc(r.note) + '</span>' : esc(r.cats.join('；'))) },
-        { k: 'last', t: '最新涨跌', num: true, f: r => r.last ? '<span class="' + dir(r.last.chg) + '">' + pct(r.last.chg, 2) + '</span>' : '—' }
+        { k: 'last', t: '最新涨跌', num: true, f: r => r.last ? '<span class="' + dir(r.last.chg) + '">' + pct(r.last.chg, 2) + '</span>' : '—' },
+        { k: 'dp', t: '', f: r => deepBtn(L.pool.indexOf(r)) }
       ], list.slice().sort((a, b) => b.reps.length - a.reps.length)) +
       (list.length ? '' : '<p class="note">这个组合下暂无标的。</p>');
   }
@@ -654,7 +659,8 @@
       '<div class="chart" id="car" style="height:190px"></div>' +
       '<div class="stats stats--2">' + stat('当日涨跌幅', pct(c.raw), dir(c.raw)) + stat('当日成交量', c.vol == null ? '—' : c.vol.toFixed(1) + ' 倍<span class="stat-l">　对比前 20 日均量</span>') + '</div>' +
       (c.flag ? '<p class="note">当日为' + c.flag + '，无法正常成交，收益率不代表真实可得收益。</p>' : '') +
-      '<p class="note">曲线为相对事件前一日收盘的累计超额收益。</p>';
+      '<p class="note">曲线为相对事件前一日收盘的累计超额收益。</p>' +
+      '<div class="more-row">' + deepBtn(state.cell.s, state.cell.e).replace('>深度分析<', '>深度分析这次反应<') + '</div>';
     const xs = c.path.map((v, i) => { const t = i - 5; return t === 0 ? 'T' : (t > 0 ? 'T+' + t : 'T' + t); });
     const lastV = c.path[c.path.length - 1];
     const lineCol = lastV >= 0 ? C.up : C.down;
@@ -849,10 +855,13 @@
   on.finMkt = () => { state.finMore = false; drawFin(); };
   redraw.fin = drawFin;
 
+  /* ───────────── 深度分析（assets/js/deep.js） ───────────── */
+  const DEEP = window.PAI_DEEP ? window.PAI_DEEP({ L: L, D: D, esc: esc, card: card, pageHead: pageHead, seg: seg, store: store, pct: pct }) : null;
+
   /* ───────────── 方法与来源（仅内网） ─────────────
    * 会议要求前端不展示计算依据、来源和超链接，相关内容集中到这一页，供内部查询和回溯 */
   const ORDER = ['overview', 'capital', 'market', 'chain', 'tech'];
-  const NAMES = { overview: '总览', capital: '基本面与资本化', market: '事件与市场', chain: '企业与产业链', tech: '技术演进', method: '方法与来源' };
+  const NAMES = { overview: '总览', capital: '基本面与资本化', market: '事件与市场', chain: '企业与产业链', tech: '技术演进', deep: '深度分析', method: '方法与来源' };
   function renderMethod(el) {
     ORDER.forEach(n => { if (!done[n]) { curPage = n; pages[n]($('.page[data-page="' + n + '"]')); done[n] = true; } });
     curPage = 'method';
@@ -898,11 +907,17 @@
       card({ title: '新闻入选记录', sub: '近 7 天全部入选新闻，含原文链接', body: newsTbl }) +
       card({ title: '估值口径', body: valTbl }) +
       card({ title: '事件热度口径与接入状态', body: heat }) +
+      (DEEP ? card({ title: '深度分析提示词', sub: '两层：系统提示词（所有分析共用）+ 用户提示词（公司深度分析、事件反应分析）；下面的用户提示词以一家公司为例填好了数据', body: (() => {
+        const pr = DEEP.prompts(), pre = (h, t) => '<div class="block"><div class="block-h">' + h + '</div><pre class="dp-pre">' + esc(t) + '</pre></div>';
+        return pre('系统提示词（{context} 填当前页面上下文）', pr.system) + pre('用户提示词 ①：公司深度分析', pr.company) + pre('用户提示词 ②：事件反应分析', pr.event) +
+          '<div class="block"><div class="block-h">模型可调用的工具（查询看板数据）</div><ul class="rules">' + pr.tools.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div>';
+      })() }) : '') +
       '</div>';
   }
 
   /* ───────────── 路由与事件 ───────────── */
   const pages = { overview: renderOverview, tech: renderTech, chain: renderChain, market: renderMarket, capital: renderCapital, method: renderMethod };
+  if (DEEP) pages.deep = DEEP.render;
   const done = {};
   function show(name) {
     if (!pages[name] || (name === 'method' && !INTERNAL)) name = 'overview';
@@ -939,6 +954,13 @@
       state.cell = { e: +mc.dataset.e, s: +mc.dataset.s };
       $$('.mx-c').forEach(b => b.setAttribute('aria-pressed', b === mc));
       drawCell();
+      return;
+    }
+    const dpb = t.closest('[data-deep]');
+    if (dpb && DEEP) {
+      const i = +dpb.dataset.deep;
+      DEEP.open(dpb.dataset.deepEv != null ? { kind: 'event', e: +dpb.dataset.deepEv, i: i } : { kind: 'company', i: i });
+      if (location.hash === '#deep') show('deep'); else location.hash = 'deep';
       return;
     }
     const bc = t.closest('.bd-cell[data-idx]');
