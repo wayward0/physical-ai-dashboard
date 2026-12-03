@@ -40,8 +40,10 @@ HERE = ROOT / "pipeline"
 CACHE = HERE / "cache"
 CACHE.mkdir(exist_ok=True)
 
-START = "20231101"          # 最早的回溯事件是 2024-02，往前多留一段
-BASE = "2026-01-02"         # 指数基日
+START = "20230701"          # 指数基日前要有 60 个交易日算流动性；最早的回溯事件是 2024-02
+INDEX_BASE = "2023-12-29"   # 指数基日，基点 1000（见 universe.json 的 rule）
+INDEX_POINT = 1000.0
+BASE = f"{dt.date.today().year - 1}-12-31"   # “年初至今”的起点：上年最后一个交易日（不晚于该日）
 TODAY = dt.date.today().strftime("%Y%m%d")
 PAUSE = 0.7                 # 每次请求后的停顿，避免触发限流
 ISSUES: list[str] = []      # 取数失败或降级的记录，写进输出文件，页面上能看到
@@ -99,7 +101,7 @@ def norm(df: pd.DataFrame) -> pd.DataFrame:
     for c in keep[1:]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
     df = df.dropna(subset=["close"]).drop_duplicates("date").sort_values("date")
-    return df[df["date"] >= "2023-11-01"].reset_index(drop=True)
+    return df[df["date"] >= f"{START[:4]}-{START[4:6]}-{START[6:]}"].reset_index(drop=True)
 
 
 def cached(key: str, fetchers, max_age_h: float = 20) -> pd.DataFrame | None:
@@ -140,7 +142,7 @@ def stock_px(market: str, code: str) -> pd.DataFrame | None:
         ]
     else:
         fetchers = [("新浪", lambda: call("stock_us_hist_sina", symbol=code, adjust="qfq"))]
-    return cached(f"px_{market}_{code}", fetchers)
+    return cached(f"px3_{market}_{code}", fetchers)   # px3：去掉了旧的 2023-11 截断，从 START 起取数
 
 
 def index_px(code: str) -> pd.DataFrame | None:
@@ -176,34 +178,104 @@ def returns(df: pd.DataFrame) -> pd.Series:
     return s.pct_change()
 
 
-def level_from_returns(ret: pd.Series) -> pd.Series:
-    """由日收益序列得到以 BASE 为 100 的点位。"""
-    ret = ret[ret.index >= BASE].copy()
-    if ret.empty:
-        return ret
-    ret.iloc[0] = 0.0
-    return (1 + ret.fillna(0)).cumprod() * 100
+def ytd_slice(s: pd.Series) -> pd.Series:
+    """从上年最后一个交易日起的序列（该股上市晚于此则从上市日起）。"""
+    before = s[s.index <= BASE]
+    start = before.index[-1] if len(before) else s.index[0]
+    return s[s.index >= start]
 
 
 def level_from_close(df: pd.DataFrame) -> pd.Series:
-    s = df.set_index("date")["close"]
-    s = s[s.index >= BASE]
+    s = ytd_slice(df.set_index("date")["close"])
     return s / s.iloc[0] * 100 if len(s) else s
 
 
-def basket_returns(members: list[dict], px: dict) -> pd.Series:
-    """等权篮子的日收益。个股上市满 20 个交易日后才计入。"""
-    cols = {}
+def capped_weights(caps: dict, cap: float = 0.10) -> dict:
+    """按市值算权重，单只不超过 cap；成分不足 1/cap 只时上限放宽到 1/n（即等权）。"""
+    if not caps:
+        return {}
+    cap = max(cap, 1 / len(caps))
+    w = {k: v / sum(caps.values()) for k, v in caps.items()}
+    fixed: set = set()
+    for _ in range(len(w)):
+        over = [k for k in w if k not in fixed and w[k] > cap + 1e-12]
+        if not over:
+            break
+        fixed.update(over)
+        rest = [k for k in w if k not in fixed]
+        free = 1 - cap * len(fixed)
+        tot = sum(caps[k] for k in rest)
+        w = {k: (cap if k in fixed else (caps[k] / tot * free if tot else 0)) for k in w}
+    return w
+
+
+def rebalance_dates(cal: list[str]) -> list[str]:
+    """基日，以及之后每年 6 月、12 月的最后一个交易日。"""
+    out = [d for d in cal if d >= INDEX_BASE][:1]
+    for i, d in enumerate(cal[:-1]):
+        if d > INDEX_BASE and d[5:7] in ("06", "12") and cal[i + 1][5:7] != d[5:7]:
+            out.append(d)
+    return out
+
+
+def cap_index(members: list[dict], px: dict, caps_now: dict, market: str, liq: float) -> dict:
+    """市值加权指数。每个调整日按当时的流动性和上市时间筛选成分，按（现价市值 × 当时价格 / 现价）估算当时市值，
+    权重上限 10%，此后权重随价格漂移，到下一个调整日再重置。返回点位序列、当前成分权重和历次调整记录。"""
+    closes, turn = {}, {}
     for m in members:
         df = px.get(m["id"])
-        if df is None:
+        if df is None or len(df) < 2:
             continue
-        r = returns(df)
-        r.iloc[:20] = float("nan")
-        cols[m["id"]] = r
-    if not cols:
-        return pd.Series(dtype=float)
-    return pd.DataFrame(cols).sort_index().mean(axis=1, skipna=True)
+        s_ = df.set_index("date")
+        closes[m["id"]] = s_["close"]
+        turn[m["id"]] = (s_["close"] * s_["volume"]) if "volume" in s_ else None
+    if not closes:
+        return {"levels": pd.Series(dtype=float), "weights": {}, "rebal": []}
+    P = pd.DataFrame(closes).sort_index()
+    cal = [d for d in P.index if d >= P.index[0]]
+    rdates = rebalance_dates(cal)
+    if not rdates:
+        return {"levels": pd.Series(dtype=float), "weights": {}, "rebal": []}
+    Pf = P.ffill()
+    med_cap = float(pd.Series([v for v in caps_now.values() if v]).median()) if any(caps_now.values()) else 1.0
+    levels, rebal, weights = {}, [], {}
+    level = INDEX_POINT
+    started = False   # 第一次有 ≥3 只合格成分的调整日才开始计算，起点 1000
+    last_elig: set = set()
+    for k, r in enumerate(rdates):
+        end = rdates[k + 1] if k + 1 < len(rdates) else cal[-1]
+        elig = {}
+        for sid in P.columns:
+            hist = P[sid].loc[:r].dropna()
+            if len(hist) < 60 or pd.isna(P[sid].get(r)):
+                continue          # 上市不满 60 个交易日，或调整日停牌
+            t = turn[sid]
+            avg_turn = float(t.loc[:r].dropna().iloc[-60:].mean()) if t is not None else None
+            if avg_turn is not None and avg_turn < liq:
+                continue          # 流动性不达标
+            last = P[sid].dropna()
+            cap_r = (caps_now.get(sid) or med_cap) * float(P[sid][r]) / float(last.iloc[-1])
+            elig[sid] = cap_r
+        w = capped_weights(elig)
+        last_elig = set(w)
+        rebal.append({"d": r, "n": len(w)})
+        seg = Pf.loc[r:end]
+        if len(w) < 3:
+            if started:   # 中途合格成分不足 3 只：这一期点位保持不变
+                for d in seg.index:
+                    levels[d] = level
+            continue
+        started = True
+        h = {sid: w[sid] / float(Pf[sid][r]) for sid in w}
+        val = sum(h[sid] * seg[sid] for sid in w)
+        for d, v in val.items():
+            levels[d] = level * float(v)
+        level = levels[end]
+        weights = {sid: float(h[sid] * Pf[sid][end] / val[end]) for sid in w}
+    if not levels:   # 从未有过 ≥3 只合格成分
+        return {"levels": pd.Series(dtype=float), "weights": weights, "rebal": rebal, "elig": last_elig}
+    lv = pd.Series(levels, dtype=float).sort_index()
+    return {"levels": lv[lv.index >= INDEX_BASE], "weights": weights, "rebal": rebal, "elig": last_elig}
 
 
 def stat(series: pd.Series) -> dict:
@@ -212,17 +284,19 @@ def stat(series: pd.Series) -> dict:
     last = series.iloc[-1]
     def chg(n):
         return r1((last / series.iloc[-1 - n] - 1) * 100, 2) if len(series) > n else None
-    return {"level": r1(last, 1), "day": chg(1), "m1": chg(21), "ytd": r1((last / series.iloc[0] - 1) * 100, 2), "asOf": series.index[-1]}
+    y = ytd_slice(series)
+    return {"level": r1(last, 1), "day": chg(1), "m1": chg(21), "ytd": r1((last / y.iloc[0] - 1) * 100, 2), "asOf": series.index[-1],
+            "since": r1((last / series.iloc[0] - 1) * 100, 1)}
 
 
 def member_stat(df: pd.DataFrame) -> dict:
     """成分股自身的涨跌：年初至今从基日（或上市日）起算。"""
     c = df.set_index("date")["close"]
-    ytd = c[c.index >= BASE]
+    ytd = ytd_slice(c)
     res = {"day": r1((c.iloc[-1] / c.iloc[-2] - 1) * 100, 2), "m1": r1((c.iloc[-1] / c.iloc[-22] - 1) * 100, 1) if len(c) > 21 else None,
            "ytd": r1((ytd.iloc[-1] / ytd.iloc[0] - 1) * 100, 1) if len(ytd) > 1 else None, "since": ""}
     if c.index[0] > BASE:
-        res["since"] = c.index[0]  # 基日之后才上市
+        res["since"] = c.index[0]  # 今年才上市，“年初至今”从上市首日起算
     return res
 
 
@@ -398,9 +472,23 @@ def fetch_news(pool: list[dict]) -> list[dict]:
     except Exception as e:
         ISSUES.append(f"财联社电报取数失败（{type(e).__name__}）")
 
+    # 东方财富、同花顺、富途的全球财经快讯
+    for fname, src, tcol, ccol, wcol, ucol in [("stock_news_global_em", "东方财富", "标题", "摘要", "发布时间", "链接"),
+                                               ("stock_news_global_ths", "同花顺", "标题", "内容", "发布时间", "链接"),
+                                               ("stock_news_global_futu", "富途", "标题", "内容", "发布时间", "链接")]:
+        try:
+            df = call(fname)
+            for _, r in df.iterrows():
+                text = f"{r.get(tcol, '')} {r.get(ccol, '')}"
+                if KEY_CN.search(text):
+                    add(r.get(tcol) or str(r.get(ccol))[:60], r.get(wcol), src, str(r.get(ucol, "")), "国内", text=text)
+            time.sleep(PAUSE)
+        except Exception as e:
+            ISSUES.append(f"{src}快讯取数失败（{type(e).__name__}）")
+
     # 东方财富个股新闻：标的池内的 A 股
     fails = 0
-    for s in [p for p in pool if p["m"] == "A股"]:
+    for s in [p for p in pool if p["m"] == "A股" and (p.get("themes") or p["in"])]:   # 核心成分和研报点名的公司
         try:
             df = call("stock_news_em", symbol=s["c"])
             for _, r in df.iterrows():
@@ -414,11 +502,12 @@ def fetch_news(pool: list[dict]) -> list[dict]:
     if fails:
         ISSUES.append(f"东方财富个股新闻有 {fails} 只取数失败")
 
-    # RSS：国内两家科技媒体，海外两家公司官方博客
+    # RSS：国内科技媒体，海外公司官方博客和 IEEE Spectrum 机器人频道
     feeds = [
         ("36氪", "https://www.36kr.com/feed", "国内", KEY_CN),
         ("Google DeepMind", "https://deepmind.google/blog/rss.xml", "海外", KEY_EN),
         ("NVIDIA Blog", "https://blogs.nvidia.com/feed/", "海外", KEY_EN),
+        ("IEEE Spectrum", "https://spectrum.ieee.org/feeds/topic/robotics.rss", "海外", KEY_EN),
     ]
     for src, url, region, pat in feeds:
         try:
@@ -549,25 +638,37 @@ def median(xs):
     return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
 
 
-def build_valuation(pool: list[dict], board: list[dict]) -> dict:
-    """口径见《看板修改方案》3.4：盈利且覆盖机构不少于 3 家用预测市盈率，否则用市销率 TTM。
-    分位统一按近三年市销率 TTM 计算：免费账号取不到预测市盈率的历史序列，而市销率对亏损公司也有意义。"""
+IFD = {"ifd": None}
+
+
+def valuation_snapshot(pool: list[dict]) -> dict:
+    """iFinD 估值快照（总市值、倍数、一致预期），全部候选。指数按总市值加权也用这里的市值。"""
     key = ENV.get("IFIND_MCP_KEY", "")
     if not key:
-        ISSUES.append("未配置 iFinD 密钥，估值模块不显示")
-        return {"ok": False}
-    ifd = ifind.IFind(key, CACHE, ISSUES)
+        ISSUES.append("未配置 iFinD 密钥，估值模块不显示，指数退回等权")
+        return {}
+    IFD["ifd"] = ifind.IFind(key, CACHE, ISSUES)
     try:
-        snap = ifind.snapshot(ifd, pool)
+        return ifind.snapshot(IFD["ifd"], [p for p in pool if not p["control"] or True])
     except Exception as e:
-        ISSUES.append(f"iFinD 估值快照取数失败（{type(e).__name__}: {str(e)[:50]}）")
+        ISSUES.append(f"iFinD 估值快照取数失败（{type(e).__name__}: {str(e)[:50]}），指数退回等权")
+        return {}
+
+
+def build_valuation(pool: list[dict], board: list[dict], snap: dict) -> dict:
+    """口径见《看板修改方案》3.4：盈利且覆盖机构不少于 3 家用预测市盈率，否则用市销率 TTM。
+    分位统一按近三年市销率 TTM 计算：免费账号取不到预测市盈率的历史序列，而市销率对亏损公司也有意义。
+    只算指数成分、研报点名和对照组，观察池里只有官方来源的公司不算（控制 iFinD 调用量）。"""
+    ifd = IFD["ifd"]
+    if ifd is None or not snap:
         return {"ok": False}
     rows = []
-    for i, p in enumerate(pool, 1):
+    sel = [p for p in pool if p["themes"] or p["in"] or p["control"]]
+    for i, p in enumerate(sel, 1):
         k = ifind.match_key(ifind.ifind_code(p["m"], p["c"]))
         d = snap.get(k, {})
         hist = ifind.ps_history(ifd, p)
-        print(f"  估值 [{i}/{len(pool)}] {p['n']}: {'有' if d else '无'}快照，历史 {len(hist)} 点", flush=True)
+        print(f"  估值 [{i}/{len(sel)}] {p['n']}: {'有' if d else '无'}快照，历史 {len(hist)} 点", flush=True)
         use_fpe = p["m"] == "A股" and (d.get("fpe1") or 0) > 0 and (d.get("nA") or 0) >= 3
         rows.append({
             "n": p["n"], "c": p["c"], "m": p["m"], "themes": p["themes"], "control": p["control"],
@@ -639,7 +740,7 @@ def tier_of(share: float | None) -> int | None:
 
 def build_fundamentals(pool: list[dict], px: dict) -> dict:
     res: dict = {"fx": fetch_fx(), "fin": {"ok": False}, "ipo": [], "purity": {"ok": False}}
-    members = [p for p in pool if not p["control"]]
+    members = [p for p in pool if not p["control"] and (p["themes"] or p["in"])]   # 指数成分和研报点名的公司
 
     # 财务与 IPO（iFinD）
     key = ENV.get("IFIND_MCP_KEY", "")
@@ -647,13 +748,24 @@ def build_fundamentals(pool: list[dict], px: dict) -> dict:
     if key:
         ifd = ifind.IFind(key, CACHE, ISSUES)
         fin_map = ifind.financials(ifd, members)
+        detail = ifind.fin_detail(ifd, [p for p in members if p["m"] == "A股" and p["themes"]])   # 只查核心成分，控制 iFinD 调用量
+        pur = {r["c"]: r for r in PURITY.get("rows", [])}
         rows = []
         for p in members:
-            d = fin_map.get(ifind.match_key(ifind.ifind_code(p["m"], p["c"])), {})
+            k = ifind.match_key(ifind.ifind_code(p["m"], p["c"]))
+            d = fin_map.get(k, {})
             if d:
-                rows.append({"n": p["n"], "c": p["c"], "m": p["m"], "themes": p["themes"], "period": d.get("period", ""),
+                x = detail.get(k, {}) if p["m"] == "A股" else {}
+                u = pur.get(p["c"]) if p["m"] == "A股" else None
+                q = sorted((x.get("q") or {}).items())
+                np_ = d.get("np")
+                rows.append({"n": p["n"], "c": p["c"], "m": p["m"], "themes": p["themes"], "tier": p.get("tier"), "period": d.get("period", ""),
                              "cur": d.get("cur", "人民币" if p["m"] == "A股" else ""),
-                             **{k: r1(d.get(k), 2) for k in ("rev", "revYoy", "gm", "np", "rd", "rdr")}})
+                             **{k2: r1(d.get(k2), 2) for k2 in ("rev", "revYoy", "gm", "np", "rd", "rdr")},
+                             **{k2: r1(x.get(k2), 2) for k2 in ("ocf", "cl", "inv", "dar")},
+                             "ocfr": r1(x["ocf"] / np_, 2) if x.get("ocf") is not None and np_ and np_ > 0 else None,
+                             "q": [[qq, r1(v[0], 2), r1(v[1], 1)] for qq, v in q],
+                             "share": u.get("share") if u else None, "ptier": u.get("tier") if u else None})
         res["fin"] = {"ok": bool(rows), "rows": rows, "asOf": dt.date.today().isoformat()}
         targets = [p for p in pool if p["n"] in ("群核科技", "宇树科技")]
         info = ifind.ipo_info(ifd, targets)
@@ -667,15 +779,86 @@ def build_fundamentals(pool: list[dict], px: dict) -> dict:
                                "cur": d.get("cur", ""), "day1": day1})
         print(f"  iFinD 基本面调用 {ifd.calls} 次", flush=True)
 
-    # 业务纯度：A 股成分的主营构成 + 人工认定的相关分部
+    # 业务纯度在 build_purity 里已算好，这里补上营收增速
+    for row in PURITY.get("rows", []):
+        f = fin_map.get(ifind.match_key(ifind.ifind_code("A股", row["c"])), {})
+        row["revYoy"] = r1(f.get("revYoy"), 1)
+    res["purity"] = PURITY
+    return res
+
+
+
+# ───────────────────────── 候选池、业务纯度与分层 ─────────────────────────
+PURITY: dict = {"ok": False, "rows": []}
+REL_SEG = re.compile(r"机器人|减速器|灵巧手|关节模组|执行器|激光雷达|毫米波雷达|智能驾驶|自动驾驶|辅助驾驶|无人驾驶|ADAS|智驾|域控|仿真|数字孪生|机器视觉|3D视觉|具身|车载摄像|视觉感知")
+
+
+def official_cons(code: str) -> list[dict]:
+    """中证指数成分，缓存 7 天。返回 [{m, c, n}]。"""
+    f = CACHE / f"cons_{code}.csv"
+    df = None
+    if f.exists() and time.time() - f.stat().st_mtime < 7 * 86400 and not REFRESH:
+        df = pd.read_csv(f, dtype=str)
+    else:
+        try:
+            df = ak.index_stock_cons_csindex(symbol=code)
+            df.to_csv(f, index=False)
+            time.sleep(PAUSE)
+        except Exception as e:
+            ISSUES.append(f"中证指数 {code} 成分取数失败（{type(e).__name__}），用上次的名单")
+            df = pd.read_csv(f, dtype=str) if f.exists() else None
+    out = []
+    for _, r in (df.iterrows() if df is not None else []):
+        c, ex, n = str(r["成分券代码"]), str(r["交易所"]), str(r["成分券名称"])
+        if "香港" in ex:
+            out.append({"m": "港股", "c": c.split(".")[0].zfill(5), "n": re.sub(r"-[A-Z]+$", "", n)})
+        elif "纳斯达克" in ex or "纽约" in ex:
+            out.append({"m": "美股", "c": c.split(".")[0].lstrip("0"), "n": n})
+        else:
+            out.append({"m": "A股", "c": c.zfill(6), "n": n})
+    return out
+
+
+def assemble_universe(cfg: dict, ucfg: dict) -> list[dict]:
+    """候选池 = 研报点名 + 对照组 + 中证官方主题指数成分 + 人工补充。同一只股票合并来源。"""
+    pool = [dict(s, control=False) for s in cfg["stocks"]] + [dict(c, control=True, **{"in": []}) for c in cfg["controls"]]
+    by = {}
+    for p in pool:
+        p.update(off=[], othemes=[], why="")
+        by[f"{p['m']}:{p['c']}"] = p
+    for o in ucfg["official"]:
+        for x in official_cons(o["code"]):
+            k = ucfg["alias"].get(f"{x['m']}:{x['c']}", f"{x['m']}:{x['c']}")
+            p = by.get(k)
+            if p is None:
+                m, c = k.split(":")
+                name = ucfg["names"].get(c, x["n"]) if m == "美股" else x["n"]
+                p = by[k] = {"n": name, "c": c, "m": m, "l": ucfg["layer"].get(k, o["layer"]), "in": [], "control": False, "off": [], "othemes": [], "why": ""}
+                pool.append(p)
+            p["control"] = False   # 进了官方主题指数的对照组公司，按候选处理
+            if o["name"] not in p["off"]:
+                p["off"].append(o["name"])
+            p["othemes"] = list(dict.fromkeys(p["othemes"] + o["themes"]))
+    for x in ucfg["extra"]:
+        k = f"{x['m']}:{x['c']}"
+        p = by.get(k)
+        if p is None:
+            p = by[k] = {"n": x["n"], "c": x["c"], "m": x["m"], "l": x["l"], "in": [], "control": False, "off": [], "othemes": [], "why": ""}
+            pool.append(p)
+        p["othemes"] = list(dict.fromkeys(p["othemes"] + x["themes"]))
+        p["off"].append("人工补充")
+    return pool
+
+
+def build_purity(pool: list[dict]) -> dict:
+    """A 股候选的业务纯度：东方财富主营构成。segments.json 有人工认定的按人工认定，其余按分部名称关键词自动识别（待核对）。"""
     seg_cfg = json.loads((HERE / "segments.json").read_text(encoding="utf-8"))
     rows = []
     for p in [x for x in pool if x["m"] == "A股" and (not x["control"] or x["n"] == "天娱数科")]:
         df = segments_of(p["c"])
-        row = {"n": p["n"], "c": p["c"], "themes": p["themes"], "status": "nodata", "share": None, "rel": None, "tier": None,
-               "segs": [], "period": "", "note": ""}
+        row = {"n": p["n"], "c": p["c"], "status": "nodata", "share": None, "rel": None, "tier": None, "segs": [], "period": "", "note": "", "how": ""}
         if p["n"] == "天娱数科":
-            row.update(status="clarified", tier=0, note="公司公告澄清无物理AI相关收入")
+            row.update(status="clarified", tier=0, note="公司公告澄清无物理AI相关收入", how="公告")
         if df is not None and len(df):
             df["报告日期"] = df["报告日期"].astype(str)
             latest = df["报告日期"].max()
@@ -684,11 +867,15 @@ def build_fundamentals(pool: list[dict], px: dict) -> dict:
             if kinds and row["status"] != "clarified":
                 seg = cur[cur["分类类型"] == kinds[0]]
                 cfg = seg_cfg["map"].get(p["c"])
-                names = set(cfg["rel"]) if cfg else set()
-                segs = [[r["主营构成"], r1(r["主营收入"] / 1e8, 2), r["主营构成"] in names] for _, r in seg.iterrows()]
+                if cfg:
+                    names = set(cfg["rel"])
+                    hit = lambda nm: nm in names
+                else:
+                    hit = lambda nm: bool(REL_SEG.search(str(nm))) and not re.search(r"其他|合计|小计", str(nm))
+                segs = [[r["主营构成"], r1(r["主营收入"] / 1e8, 2), hit(r["主营构成"])] for _, r in seg.iterrows()]
                 total = sum(x[1] for x in segs if x[1] and x[1] > 0)
-                relv = sum(x[1] for x in segs if x[2])
-                row.update(period=latest, kind=kinds[0], segs=segs, note=(cfg or {}).get("note", ""))
+                relv = sum(x[1] for x in segs if x[2] and x[1])
+                row.update(period=latest, kind=kinds[0], segs=segs, note=(cfg or {}).get("note", ""), how="人工认定" if cfg else "关键词识别")
                 if cfg and not any(x[2] for x in segs):
                     row.update(status="changed", note="分部名称已变化，待重新核对")
                 else:
@@ -696,11 +883,84 @@ def build_fundamentals(pool: list[dict], px: dict) -> dict:
                     row.update(status="ok" if relv > 0 else "none", share=share if relv > 0 else 0.0, rel=r1(relv, 2), tier=tier_of(share if relv > 0 else 0.0))
             elif row["status"] != "clarified":
                 row.update(status="nodisclose", period=latest, note="只按地区披露，没有产品或行业分部")
-        f = fin_map.get(ifind.match_key(ifind.ifind_code("A股", p["c"])), {})
-        row["revYoy"] = r1(f.get("revYoy"), 1)
         rows.append(row)
-    res["purity"] = {"ok": bool(rows), "rows": rows, "rule": seg_cfg["rule"]}
-    return res
+    return {"ok": bool(rows), "rows": rows, "rule": seg_cfg["rule"]}
+
+
+def classify(pool: list[dict], ucfg: dict, purity: dict) -> None:
+    """给每只候选定层：p["themes"] = 进入核心指数的主题，p["watch"] = 只在观察池的主题，p["why"] = 理由。规则见 universe.json 的 rule。"""
+    pur = {r["c"]: r for r in purity.get("rows", [])}
+    for p in pool:
+        k = f"{p['m']}:{p['c']}"
+        rthemes = list(dict.fromkeys(x["theme"] for x in p["in"]))
+        cand = list(dict.fromkeys(rthemes + p["othemes"]))
+        u = pur.get(p["c"]) if p["m"] == "A股" else None
+        # 关键词没识别出相关分部不等于没有相关业务（可能未单独披露），按“未认定”处理；人工认定为 0 或已公告澄清的才算 0
+        share = u["share"] if u and u.get("status") == "ok" else (0.0 if u and (u.get("status") == "clarified" or (u.get("status") == "none" and u.get("how") == "人工认定")) else None)
+        nohit = bool(u and u.get("status") == "none")
+        sources = (["官方主题指数（" + "、".join(x for x in p["off"] if x != "人工补充") + "）"] if any(x != "人工补充" for x in p["off"]) else []) + \
+                  (["券商研报"] if p["in"] else []) + (["人工补充"] if "人工补充" in p["off"] else [])
+        if p["control"]:
+            p.update(themes=[], watch=[], tier="control", why=p.get("note", ""))
+            continue
+        if k in ucfg["weak"]:
+            core, why = False, ucfg["weak"][k]
+        elif share is not None and share >= 20:
+            core, why = True, f"物理AI相关收入占比 {share:.1f}%"
+        elif k in ucfg["core"]:
+            core, why = True, ucfg["core"][k]
+        elif share is not None and 0 < share < 20:
+            core, why = False, f"物理AI相关收入占比 {share:.1f}%，低于 20%"
+        elif any(x != "人工补充" for x in p["off"]) and p["in"]:
+            core, why = True, "官方主题指数与券商研报同时收录"
+        else:
+            core, why = False, "只有一个来源（" + "、".join(sources) + "）" + ("，主营构成中没有可识别的相关业务" if nohit else "")
+        p.update(themes=cand if core else [], watch=[] if core else cand, tier="core" if core else "watch", why=why, sources=sources, share=share)
+
+
+def limit_pct(code: str) -> float:
+    """涨跌停幅度：创业板、科创板 20%，北交所 30%，其余 10%（ST 股按 10% 处理，标的池里基本没有）。"""
+    return 0.20 if code[:3] in ("300", "301", "688", "689") else 0.30 if code[0] in "48" or code[:2] == "92" else 0.10
+
+
+def limit_stats(pool: list[dict], px: dict, days: int = 60) -> dict:
+    """候选池 A 股的打板情况：每日涨停、炸板（盘中触及涨停但收盘未封住）、跌停家数和最高连板。
+    行情为前复权价，按涨跌幅判断（与涨停价相差 0.2 个百分点以内算触及），不是交易所的涨停价逐笔数据。"""
+    rows = {}
+    for p in pool:
+        df = px.get(p["id"])
+        if p["m"] != "A股" or df is None or len(df) < 3 or not {"high", "close"} <= set(df.columns):
+            continue
+        lim = limit_pct(p["c"]) - 0.002
+        d = df.set_index("date")
+        prev = d["close"].shift(1)
+        up = (d["close"] / prev - 1) >= lim
+        touch = (d["high"] / prev - 1) >= lim
+        down = (d["close"] / prev - 1) <= -lim
+        streak = up.astype(int).groupby((~up).cumsum()).cumsum()
+        rows[p["id"]] = pd.DataFrame({"up": up, "broke": touch & ~up, "down": down, "streak": streak, "ok": prev.notna()})
+    if not rows:
+        return {"ok": False}
+    allp = pd.concat(rows, axis=1)
+    dates = sorted(set(allp.index))[-days:]
+    series = []
+    for dte in dates:
+        x = allp.loc[dte]
+        up = int(x.xs("up", level=1).fillna(False).astype(bool).sum())
+        br = int(x.xs("broke", level=1).fillna(False).astype(bool).sum())
+        series.append({"d": dte, "up": up, "broke": br, "down": int(x.xs("down", level=1).fillna(False).astype(bool).sum()),
+                       "height": int(x.xs("streak", level=1).fillna(0).max()), "n": int(x.xs("ok", level=1).fillna(False).astype(bool).sum()),
+                       "rate": r1(br / (up + br) * 100, 0) if up + br else None})
+    last = dates[-1]
+    name = {p["id"]: p for p in pool}
+    today = []
+    for sid, df_ in rows.items():
+        if last in df_.index and (bool(df_.at[last, "up"]) or bool(df_.at[last, "broke"])):
+            p = name[sid]
+            today.append({"n": p["n"], "c": p["c"], "board": int(df_.at[last, "streak"]) if bool(df_.at[last, "up"]) else 0,
+                          "broke": bool(df_.at[last, "broke"]), "tier": p.get("tier"), "chg": r1((px[sid]["close"].iloc[-1] / px[sid]["close"].iloc[-2] - 1) * 100, 2)})
+    today.sort(key=lambda r: (-r["board"], r["broke"]))
+    return {"ok": True, "asOf": last, "series": series, "today": today, "n": len(rows)}
 
 
 # ───────────────────────── 主流程 ─────────────────────────
@@ -713,29 +973,33 @@ def main() -> None:
     REFRESH = args.refresh
 
     cfg = json.loads((HERE / "indices.json").read_text(encoding="utf-8"))
+    ucfg = json.loads((HERE / "universe.json").read_text(encoding="utf-8"))
     evcfg = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
     cal = json.loads((HERE / "calendar.json").read_text(encoding="utf-8"))["items"]
     reports = cfg["reports"]
-    pool = [dict(s, control=False) for s in cfg["stocks"]] + [dict(c, control=True, **{"in": []}) for c in cfg["controls"]]
+    pool = assemble_universe(cfg, ucfg)
     for p in pool:
         p["id"] = f"{p['m']}:{p['c']}"
-        p["themes"] = list(dict.fromkeys(x["theme"] for x in p["in"]))
         p["show"] = p["n"] in cfg["show"]
+    print(f"候选池 {len(pool)} 只（A 股 {sum(p['m'] == 'A股' for p in pool)}，港股 {sum(p['m'] == '港股' for p in pool)}，美股 {sum(p['m'] == '美股' for p in pool)}）", flush=True)
 
-    # 代码与名称核对：A 股对照交易所的代码名称表，对不上的剔除并记录
+    # 代码与名称核对：A 股对照交易所的代码名称表；研报点名的对不上就剔除，官方成分直接用交易所名称
     try:
         tbl = ak.stock_info_a_code_name()
         names = dict(zip(tbl["code"], tbl["name"]))
         for p in list(pool):
             if p["m"] != "A股":
                 continue
-            real = str(names.get(p["c"], "")).replace(" ", "")
+            real = re.sub(r"-[A-Z]+$", "", str(names.get(p["c"], "")).replace(" ", ""))
             if not real:
                 ISSUES.append(f"{p['n']} 的代码 {p['c']} 不在交易所名称表中，已剔除，待核对")
                 pool.remove(p)
-            elif re.sub(r"-[A-Z]+$", "", real) != p["n"]:
-                ISSUES.append(f"{p['n']} 的代码 {p['c']} 在交易所名称表中对应“{real}”，已剔除，待核对")
-                pool.remove(p)
+            elif real != p["n"]:
+                if p["in"] or p["control"]:
+                    ISSUES.append(f"{p['n']} 的代码 {p['c']} 在交易所名称表中对应“{real}”，已剔除，待核对")
+                    pool.remove(p)
+                else:
+                    p["n"] = real
     except Exception as e:
         ISSUES.append(f"A 股代码名称表取数失败，未做核对（{type(e).__name__}）")
 
@@ -751,47 +1015,81 @@ def main() -> None:
     for m, b in bench.items():
         print(f"基准 {BENCH[m]['name']}: {'失败' if b is None else '至 ' + b['date'].iloc[-1]}", flush=True)
 
-    # 2. 指数：成分来自研报名单，等权
-    def norm100(df):
-        return level_from_close(df) if df is not None else pd.Series(dtype=float)
+    # 2. 业务纯度（A 股候选）与分层
+    global PURITY
+    print("业务纯度…", flush=True)
+    PURITY = build_purity(pool)
+    classify(pool, ucfg, PURITY)
+    snap = valuation_snapshot(pool)
+    caps = {p["id"]: (snap.get(ifind.match_key(ifind.ifind_code(p["m"], p["c"])), {}) or {}).get("cap") for p in pool}
+
+    # 3. 指数：核心成分，市值加权、权重上限 10%、半年调整一次，基日 2023-12-29 = 1000
+    def norm_base(df):
+        if df is None:
+            return pd.Series(dtype=float)
+        s_ = df.set_index("date")["close"]
+        s_ = s_[s_.index >= INDEX_BASE]
+        return s_ / s_.iloc[0] * INDEX_POINT if len(s_) else s_
 
     levels: dict[tuple[str, str], pd.Series] = {}
     board = []
     for th in THEMES:
         for m in ["美股", "港股", "A股"]:
             mem = [p for p in pool if p["m"] == m and th in p["themes"] and p["id"] in px]
-            lv = level_from_returns(basket_returns(mem, px))
+            res = cap_index(mem, px, caps, m, ucfg["liquidity"][m])
+            lv = res["levels"]
             levels[(th, m)] = lv
-            if len(lv) < 2:
-                board.append({"theme": th, "market": m, "level": None})
+            ok_ids = res.get("elig") or set()   # 最近一次调整日通过流动性和上市时间筛选的成分
+            watch = [p for p in pool if p["m"] == m and (th in p.get("watch", []) or (th in p["themes"] and p["id"] not in ok_ids))]
+            if len(lv) < 2 or len(ok_ids) < 3:   # 成分不足 3 只不编制，避免“一两只股票的指数”
+                levels[(th, m)] = pd.Series(dtype=float)
+                board.append({"theme": th, "market": m, "level": None, "n": len(ok_ids),
+                              "core": [p["n"] for p in mem if p["id"] in ok_ids],
+                              "watch": [{"n": p["n"], "c": p["c"], "why": p["why"] if th in p.get("watch", []) else "流动性或上市时间未达标"} for p in watch]})
                 continue
             rows = []
             for p in mem:
+                if p["id"] not in res["weights"]:
+                    continue
                 ins = [x for x in p["in"] if x["theme"] == th]
-                rows.append(dict(member_stat(px[p["id"]]), n=p["n"], c=p["c"], cat="；".join(dict.fromkeys(x["cat"] for x in ins)),
+                last_d = str(px[p["id"]]["date"].iloc[-1])
+                stale = (pd.Timestamp(lv.index[-1]) - pd.Timestamp(last_d)).days > 14
+                rows.append(dict(member_stat(px[p["id"]]), n=p["n"], c=p["c"], w=r1(res["weights"][p["id"]] * 100, 1),
+                                 cat="；".join(dict.fromkeys(x["cat"] for x in ins)) or "、".join(x for x in p["off"] if x != "人工补充") or "人工补充",
+                                 why=p["why"] + (f"；行情停更于 {last_d}（可能停牌），按最后价格保留至下次调整" if stale else ""),
                                  reps=list(dict.fromkeys(x["rep"] for x in ins))))
-            rows.sort(key=lambda r: (-len(r["reps"]), r["cat"]))
-            b = norm100(bench.get(m)).reindex(lv.index).ffill()
-            cell = dict(stat(lv), theme=th, market=m, name=f"{m}{th}指数", n=len(rows), members=rows,
+            rows.sort(key=lambda r: -(r["w"] or 0))
+            wl = []
+            for p in watch:
+                why_ = p["why"] if th in p.get("watch", []) else "流动性或上市时间未达标"
+                wl.append({"n": p["n"], "c": p["c"], "why": why_, "ytd": member_stat(px[p["id"]])["ytd"] if p["id"] in px else None})
+            b = norm_base(bench.get(m)).reindex(lv.index).ffill()
+            cell = dict(stat(lv), theme=th, market=m, name=f"{m}{th}指数", n=len(rows), members=rows, watch=wl, rebal=res["rebal"],
                         dates=lv.index.tolist(), series=[r1(v, 1) for v in lv.tolist()],
                         bench={"name": BENCH[m]["name"], "series": [r1(v, 1) for v in b.tolist()]})
             if th == "机器人" and m == "A股" and official["H30590"] is not None:
-                ref = norm100(official["H30590"]).reindex(lv.index).ffill()
+                ref = norm_base(official["H30590"]).reindex(lv.index).ffill()
                 cell["ref"] = {"name": "中证机器人指数 H30590", "series": [r1(v, 1) for v in ref.tolist()]}
             board.append(cell)
         parts = {m: levels[(th, m)] for m in ["美股", "港股", "A股"] if len(levels[(th, m)]) > 1}
-        if parts:
-            g = pd.concat(parts, axis=1).sort_index().ffill().mean(axis=1)
+        if len(parts) >= 2:   # 至少两个市场有指数才合成全球指数
+            # 各市场日收益等权平均后累乘；某市场指数起步较晚时，从它起步那天起才计入
+            rets = pd.concat({m: v.pct_change() for m, v in parts.items()}, axis=1).sort_index()
+            g = INDEX_POINT * (1 + rets.mean(axis=1).fillna(0)).cumprod()
             levels[(th, "全球")] = g
             subs = [dict({k: v for k, v in stat(parts[m]).items() if k in ("day", "m1", "ytd")}, n=f"{m}{th}指数", c="", cat="分市场指数", reps=[], since="") for m in parts]
             board.append(dict(stat(g), theme=th, market="全球", name=f"全球{th}指数", n=len(subs), members=subs, composite=True,
                               dates=g.index.tolist(), series=[r1(v, 1) for v in g.tolist()], bench=None))
+        else:
+            board.append({"theme": th, "market": "全球", "level": None, "n": len(parts), "core": [], "watch": []})
     order = {m: i for i, m in enumerate(MARKETS)}
     board.sort(key=lambda c: (THEMES.index(c["theme"]), order[c["market"]]))
+    for c in board:
+        print(f"  {c.get('name', c['theme'] + c['market'])}: 成分 {c.get('n', 0)}，观察池 {len(c.get('watch', []))}，点位 {c.get('level')}", flush=True)
 
     # 3.2 板块对比：统一成周度
     chart_src = {
-        "物理AI（A 股物理AI指数）": levels.get(("物理AI", "A股")),
+        "物理AI（A 股物理AI指数）": (lambda x: x / x.iloc[0] * 100 if x is not None and len(x) else None)(ytd_slice(levels[("物理AI", "A股")]) if len(levels.get(("物理AI", "A股"), [])) else None),
         "机器人（中证机器人 H30590）": level_from_close(official["H30590"]) if official["H30590"] is not None else None,
         "游戏（中证动漫游戏 930901）": level_from_close(official["930901"]) if official["930901"] is not None else None,
         "云计算（中证云计算与大数据 930851）": level_from_close(official["930851"]) if official["930851"] is not None else None,
@@ -807,7 +1105,8 @@ def main() -> None:
         row = []
         for p in pool:
             df = px.get(p["id"])
-            row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None else None)
+            rel = p["themes"] or p["in"] or p["control"]   # 观察池里只有官方来源的公司不做事件回溯，控制输出体积
+            row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None and rel else None)
         cells.append(row)
 
     # 事件筛选：用三个维度判断事件有没有引起市场反应，按各市场物理AI指数成分统计
@@ -884,6 +1183,9 @@ def main() -> None:
             if idx:
                 type_stats.append(summarize(idx, t, origin, "type"))
 
+    # 打板统计
+    limits = limit_stats(pool, px)
+
     # 4. 近一月涨跌排行
     rankings = {}
     for m in ["A股", "港股", "美股"]:
@@ -930,12 +1232,15 @@ def main() -> None:
     for p in pool:
         df = px.get(p["id"])
         p["last"] = None if df is None else {"d": df["date"].iloc[-1], "chg": r1((df["close"].iloc[-1] / df["close"].iloc[-2] - 1) * 100, 2)}
+        if df is not None and len(df) > 2:
+            ms = member_stat(df)
+            p["last"].update(m1=ms["m1"], ytd=ms["ytd"])
         p["ok"] = df is not None
         p["reps"] = list(dict.fromkeys(x["rep"] for x in p["in"]))
         p["cats"] = list(dict.fromkeys(x["cat"] for x in p["in"]))
 
     # 6. 估值（iFinD）：当前倍数、一致预期、近三年市销率分位
-    val = build_valuation(pool, board)
+    val = build_valuation(pool, board, snap)
     # 7. 基本面：财务（iFinD）、IPO（iFinD）、汇率、业务纯度（东方财富主营构成）
     fund = build_fundamentals(pool, px)
 
@@ -946,14 +1251,17 @@ def main() -> None:
         "bench": BENCH,
         "board": board,
         "chart": chart,
-        "pool": [{k: p[k] for k in ["n", "c", "m", "l", "themes", "cats", "reps", "ok", "last", "show", "control"]} | {"note": p.get("note", "")} for p in pool],
+        "pool": [{k: p[k] for k in ["n", "c", "m", "l", "themes", "cats", "reps", "ok", "last", "show", "control"]} |
+                 {"note": p.get("note", ""), "tier": p.get("tier"), "watch": p.get("watch", []), "why": p.get("why", ""), "off": p.get("off", []), "share": p.get("share")} for p in pool],
+        "universe": {"rule": ucfg["rule"], "official": [o["name"] + "（" + o["code"] + "）" for o in ucfg["official"]], "base": INDEX_BASE, "point": INDEX_POINT},
         "reports": reports,
-        "rule": cfg["rule"],
+        "rule": ucfg["rule"],
         "events": events,
         "cells": cells,
         "types": type_stats,
         "screen": {"dropped": dropped, "all": screen},
         "rankings": rankings,
+        "limits": limits,
         "calendar": cal,
         "news": news,
         "cn": cn,

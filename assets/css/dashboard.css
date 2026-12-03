@@ -451,3 +451,13 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .dp-btns { grid-column: 1 / -1; display: flex; gap: var(--s-3); align-items: center; font-size: 12.5px; }
 @media (max-width: 720px) { .dp-form { grid-template-columns: 1fr; } }
 .dp-pre { white-space: pre-wrap; word-break: break-word; background: var(--wash); border-radius: var(--r-sm); padding: 12px; font: 12.5px/1.7 var(--font); color: var(--ink-2); }
+
+.stats--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.lim-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s-5); margin-top: var(--s-4); align-items: start; }
+@media (max-width: 900px) { .lim-grid { grid-template-columns: 1fr; } .stats--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.note-text { white-space: pre-wrap; font-size: 13px; line-height: 1.6; max-width: 420px; }
+.note-meta { font-size: 12px; }
+.note-edit textarea { width: 100%; min-width: 280px; border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 8px; font: inherit; font-size: 13px; line-height: 1.6; resize: vertical; }
+.note-edit .dp-btns { margin-top: 6px; }
+.note-imp { display: inline-flex; align-items: center; cursor: pointer; }

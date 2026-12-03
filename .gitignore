@@ -18,3 +18,4 @@ __pycache__/
 .env
 pipeline/.env
 pipeline/logs/
+data/

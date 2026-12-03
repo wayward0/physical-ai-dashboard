@@ -137,11 +137,13 @@ def snapshot(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
     """当前估值与一致预期，按 match_key 返回。stocks 的元素要有 m（市场）和 c（代码）。"""
     f = ifd.cache / "snapshot.json"
     hit = _cached(f, 20)
-    if hit is not None:
-        return hit
-    out: dict[str, dict] = {}
+    out: dict[str, dict] = dict(hit or {})
+    # 缓存未过期时只补查缓存里没有的标的（候选池扩充后会出现）
+    stocks = [s for s in stocks if match_key(ifind_code(s["m"], s["c"])) not in out]
+    if not stocks:
+        return out
 
-    def batch(items, size=5):
+    def batch(items, size=8):
         for i in range(0, len(items), size):
             yield items[i:i + size]
 
@@ -261,9 +263,10 @@ def financials(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
     """最新报告期的营收、增速、毛利率、归母净利润、研发费用，按 match_key 返回。缓存 7 天。"""
     f = ifd.cache / "financials.json"
     hit = _cached(f, 24 * 7)
-    if hit is not None:
-        return hit
-    out: dict[str, dict] = {}
+    out: dict[str, dict] = dict(hit or {})
+    stocks = [s for s in stocks if match_key(ifind_code(s["m"], s["c"])) not in out]   # 缓存未过期时只补查新标的
+    if not stocks:
+        return out
 
     def absorb(md: str, period: str = ""):
         for r in parse_tables(md):
@@ -337,4 +340,73 @@ def ipo_info(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
                 d["cur"] = r["货币种类"]
     if out:
         f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def quarters_back(per: str, n: int) -> list[str]:
+    """从报告期 per（YYYY-MM-DD）往前数 n 个季度末，含 per 本身，按时间先后排列。"""
+    y, m = int(per[:4]), int(per[5:7])
+    out = []
+    for _ in range(n):
+        out.append(f"{y}-{m:02d}-{ {3: 31, 6: 30, 9: 30, 12: 31}[m] }")
+        m -= 3
+        if m == 0:
+            y, m = y - 1, 12
+    return out[::-1]
+
+
+def fin_detail(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
+    """A 股的财务细项：最新报告期的经营现金流、合同负债、存货、资产负债率，以及近 4 个季度的单季营收和单季毛利率。缓存 7 天。"""
+    f = ifd.cache / "fin_detail.json"
+    hit = _cached(f, 24 * 7)
+    out: dict[str, dict] = dict(hit or {})
+    stocks = [s for s in stocks if s["m"] == "A股" and match_key(ifind_code(s["m"], s["c"])) not in out]
+    if not stocks:
+        return out
+    per = latest_period("A股")
+    qs = quarters_back(per, 4)
+    for i in range(0, len(stocks), 5):
+        grp = stocks[i:i + 5]
+        codes = "、".join(ifind_code(s["m"], s["c"]) for s in grp)
+        for s in grp:
+            out.setdefault(match_key(ifind_code(s["m"], s["c"])), {"q": {}})
+        try:
+            for r in parse_tables(ifd.ask("stock", "get_stock_financials", f"{codes}的{per}经营活动产生的现金流量净额、合同负债、存货、资产负债率")):
+                k = match_key(r.get("证券代码", ""))
+                if k not in out:
+                    continue
+                for name, pats in {"ocf": [r"经营活动.*现金流量净额"], "cl": [r"^合同负债"], "inv": [r"^存货"], "dar": [r"资产负债率"]}.items():
+                    v, h = col(r, *pats)
+                    if v is not None:
+                        out[k][name] = to_yi(v, h) if name != "dar" else v
+            # 单季字段直接问会返回空值；改为一次取 5 个报告期的累计营收与累计毛利率，再差分出单季毛利率
+            ps = quarters_back(per, 5)
+            cum: dict[str, dict] = {}
+            for r in parse_tables(ifd.ask("stock", "get_stock_financials", f"{codes}的" + "，".join(f"{p}销售毛利率、营业收入" for p in ps))):
+                k = match_key(r.get("证券代码", ""))
+                d = str(r.get("日期", ""))
+                if k not in out or len(d) != 8:
+                    continue
+                rv, h = col(r, r"^营业收入（")
+                qrv, qh = col(r, r"单季度.*营业收入（")
+                gm, _ = col(r, r"销售毛利率")
+                cum.setdefault(k, {})[f"{d[:4]}-{d[4:6]}-{d[6:]}"] = (to_yi(rv, h) if rv is not None else None, gm, to_yi(qrv, qh) if qrv is not None else None)
+            for k, byp in cum.items():
+                for j, q in enumerate(ps):
+                    if q not in qs or q not in byp:
+                        continue
+                    rv, gm, qrv = byp[q]
+                    if q.endswith("03-31"):
+                        out[k]["q"][q] = [rv, gm]
+                        continue
+                    prev = byp.get(ps[j - 1]) if j > 0 else None
+                    if qrv is None and rv is not None and prev and prev[0] is not None:
+                        qrv = rv - prev[0]
+                    qgm = None
+                    if None not in (rv, gm, qrv) and prev and None not in (prev[0], prev[1]) and qrv:
+                        qgm = (rv * gm - prev[0] * prev[1]) / qrv
+                    out[k]["q"][q] = [round(qrv, 4) if qrv is not None else None, round(qgm, 2) if qgm is not None else None]
+        except Exception as e:
+            ifd.issues.append(f"iFinD 财务细项有一批取数失败（{type(e).__name__}: {str(e)[:40]}）")
+    f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out

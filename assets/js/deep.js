@@ -8,6 +8,7 @@
 window.PAI_DEEP = function (api) {
   'use strict';
   const { L, esc, card, pageHead, seg, store, pct } = api;
+  const noteOf = p => (api.note ? api.note(p) : null);
   const $ = (s, r) => (r || document).querySelector(s);
 
   /* ───────────── 接口设置 ───────────── */
@@ -54,7 +55,8 @@ window.PAI_DEEP = function (api) {
     }).filter(Boolean);
     const news = L.news.filter(n => (n.tk || []).indexOf(p.n) > -1 || n.title.indexOf(p.n) > -1).map(n => ({ 时间: n.t, 标题: n.title, 类别: n.tag, 地区: n.region }));
     return {
-      公司: p.n, 代码: p.c, 市场: p.m, 产业链环节: p.l, 所属指数: p.themes.length ? p.themes : '对照组（不进指数）', 研报分类: p.control ? p.note : p.cats,
+      公司: p.n, 代码: p.c, 市场: p.m, 产业链环节: p.l, 指数分层: ({ core: '核心指数成分', watch: '观察池（相关但暂不计入指数）', control: '对照组' }[p.tier] || '—'), 分层理由: p.control ? p.note : p.why,
+      所属指数: p.themes.length ? p.themes : (p.watch && p.watch.length ? '观察池主题：' + p.watch.join('、') : '无'), 来源: p.off, 研报分类: p.control ? p.note : p.cats,
       最新交易日: p.last ? { 日期: p.last.d, '涨跌%': p.last.chg } : null,
       估值: v ? {
         取数日: L.val.asOf, 总市值亿: v.cap, 币种: v.cur, '市盈率TTM': v.pe, '市销率TTM': v.ps, '预测市盈率2026E': v.fpe1, '预测市盈率2027E': v.fpe2, 覆盖机构家数: v.nA,
@@ -62,23 +64,32 @@ window.PAI_DEEP = function (api) {
         近三年市销率区间: hist.length ? { 最低: r1(Math.min.apply(null, hist)), 中位: r1(median(hist)), 最高: r1(Math.max.apply(null, hist)) } : null,
         说明: '市盈率为负表示亏损；港股、美股没有一致预期'
       } : '看板暂无估值数据',
-      财务: f ? { 报告期: f.period, 币种: f.cur, 营业收入亿: f.rev, '营收同比%': f.revYoy, '毛利率%': f.gm, 归母净利润亿: f.np, 研发费用亿: f.rd, '研发占营收%': f.rdr, 说明: 'A股为前三季度累计，港股为中报，美股为最新财报期；看板没有现金流和负债数据' } : '看板暂无财务数据',
+      财务: f ? { 报告期: f.period, 币种: f.cur, 营业收入亿: f.rev, '营收同比%': f.revYoy, '毛利率%': f.gm, 归母净利润亿: f.np, 研发费用亿: f.rd, '研发占营收%': f.rdr,
+        经营现金流净额亿: f.ocf, '现金含量(经营现金流/归母净利)': f.ocfr, 合同负债亿: f.cl, 存货亿: f.inv, '资产负债率%': f.dar,
+        近4季单季: (f.q || []).map(x => ({ 季度末: x[0], 单季营收亿: x[1], '单季毛利率%': x[2] })),
+        说明: 'A股为前三季度累计，港股为中报，美股为最新财报期；经营现金流、合同负债、存货、资产负债率和单季数据只有 A 股核心成分有，其余为空' } : '看板暂无财务数据',
       业务纯度: u ? { 状态: u.status, '物理AI相关收入占比%': u.share, 相关收入亿: u.rel, 纯度档位: u.tier, 计入的分部: (u.segs || []).filter(x => x[2]).map(x => x[0] + ' ' + x[1] + '亿'), 分部报告期: u.period, 说明: u.note, 档位口径: '5档≥50%，4档20–50%，3档5–20%，2档<5%，1档分部中没有相关业务，0档已公告澄清' }
         : (p.m === 'A股' ? '看板暂无该公司的分部数据' : '港股、美股看板没有分部数据'),
       所属指数表现: idx,
       事件后反应: events.length ? events : '看板事件库中没有该公司的有效样本',
-      近7天相关新闻: news.length ? news : '近 7 天入选新闻中没有直接提到该公司'
+      近7天相关新闻: news.length ? news : '近 7 天入选新闻中没有直接提到该公司',
+      分析师标注: noteOf(p) ? noteOf(p).text + '（' + (noteOf(p).author || '分析师') + '，' + noteOf(p).at + '）' : '无'
     };
   }
   function indexInfo(theme, market) {
     const b = L.board.find(x => x.theme === theme && x.market === market);
-    if (!b || b.level == null) return { 错误: '没有这个指数。主题可选 世界模型 / 物理AI / 机器人，市场可选 A股 / 港股 / 美股 / 全球' };
+    if (!b) return { 错误: '没有这个指数。主题可选 世界模型 / 物理AI / 机器人，市场可选 A股 / 港股 / 美股 / 全球' };
+    if (b.level == null) return {
+      指数: market + theme + '指数', 状态: market === '全球' ? '暂不编制：有指数的分市场不足两个' : '暂不编制：核心成分不足 3 只',
+      现有核心成分: b.core || [], 观察池: (b.watch || []).slice(0, 20).map(w => ({ 公司: w.n, 代码: w.c, 未计入原因: w.why }))
+    };
     const sm = L.val && L.val.summary ? L.val.summary.find(x => x.theme === theme && x.market === market) : null;
     return {
       指数: b.name, 截至: b.asOf, 点位: b.level, '日涨跌%': b.day, '近一月%': b.m1, '年初至今%': b.ytd,
       基准: b.bench ? b.bench.name : null,
       估值位置: sm ? { 成分市销率三年分位中位数: sm.medPct, 成分市销率中位数: sm.medPs, 成分预测市盈率中位数: sm.medFpe, 有预测市盈率的成分数: sm.nFpe } : null,
-      成分: b.members.slice(0, 40).map(m => ({ 公司: m.n, 代码: m.c, 分类: m.cat, '近一月%': m.m1, '年初至今%': m.ytd, 采用的倍数: m.main ? m.main + ' ' + m.mainV : undefined, 市销率三年分位: m.pct }))
+      成分: b.members.slice(0, 40).map(m => ({ 公司: m.n, 代码: m.c, '权重%': m.w, 分类: m.cat, '近一月%': m.m1, '年初至今%': m.ytd, 采用的倍数: m.main ? m.main + ' ' + m.mainV : undefined, 市销率三年分位: m.pct })),
+      观察池: (b.watch || []).slice(0, 30).map(w => w.n + '（' + w.why + '）')
     };
   }
   function eventType(type, origin) {
@@ -121,8 +132,8 @@ window.PAI_DEEP = function (api) {
     'query_index（主题 世界模型 / 物理AI / 机器人 + 市场 A股 / 港股 / 美股，返回指数表现、估值位置和全部成分）；\n' +
     'query_event_type（事件类型 + 国内 / 海外，返回历史同类事件后各市场的平均超额收益和逐次结果）；\n' +
     'search_news（关键词，检索近 7 天入选新闻和催化日历）。\n' +
-    '看板数据范围：标的池 {poolN} 只（券商研报提及的物理AI相关公司及对照组），行情截至 {asOf}，估值与财务来自 iFinD，新闻只有近 7 天。' +
-    '工具查不到的数据（如资金流向、融资融券、股东户数、现金流、负债率、公告与研报原文）一律写“看板暂无该数据”，不要补全或编造。\n' +
+    '看板数据范围：候选池 {poolN} 只（中证官方主题指数成分、券商研报点名公司和对照组，分为核心指数成分与观察池），行情截至 {asOf}，估值与财务来自 iFinD，新闻只有近 7 天。' +
+    '工具查不到的数据（如资金流向、融资融券、股东户数、公告与研报原文；港股美股的现金流和负债）一律写“看板暂无该数据”，不要补全或编造。\n' +
     '硬性规则（务必遵守）：\n' +
     '- 只做信息整理、数据解读与多视角分析；不推荐任何具体买卖、不预测涨跌与价位、不给买卖时机、不承诺收益、不打分排名。\n' +
     '- 需要数据时先调工具拿客观数据，再基于数据回答；不要编造数字。\n' +
@@ -131,7 +142,7 @@ window.PAI_DEEP = function (api) {
     '- 用简洁中文回答。\n' +
     '【投研分析框架】当用户要你分析公司、给判断或下结论时，按下面五个维度依次组织分析，每维用一两句讲清数据事实与相对位置，最后只做客观归纳、不给买卖结论：\n' +
     '1. 估值：PE / PS 的绝对水平 + 近三年市销率分位（高 / 中 / 低位）+ 与所属指数成分中位数对比 + 机构一致预期的前向估值。\n' +
-    '2. 财报质量：营收与归母净利增速是否匹配 + 毛利率 + 研发投入强度；现金流、负债率看板暂缺，直接说明。\n' +
+    '2. 财报质量：营收与归母净利增速是否匹配 + 毛利率与单季毛利率趋势 + 经营现金流含金量 + 合同负债（在手订单的替代指标）与存货 + 资产负债率 + 研发投入强度；数据缺失时直接说明。\n' +
     '3. 收入兑现：物理AI相关分部收入占比与纯度档位，区分“已有收入兑现”和“主要是概念”；港股、美股没有分部数据时说明。\n' +
     '4. 行业景气：所属指数与产业链环节 + 指数近期强弱 + 该公司在指数内的相对排名 + 相关事件后板块的历史反应。\n' +
     '5. 事件催化与风险：近期新闻 + 催化日历 + 历史事件后的反应，客观分列「催化」与「风险」两栏。\n' +
@@ -155,7 +166,7 @@ window.PAI_DEEP = function (api) {
     const pur = u ? (u.share != null ? u.share.toFixed(1) + '%（纯度 ' + u.tier + ' 档）' : ({ none: '分部中没有可识别的相关业务（1 档）', clarified: '公司已公告澄清无相关收入（0 档）' }[u.status] || '暂无法识别'))
       : (p.m === 'A股' ? '（暂缺，需要自查）' : '（港股、美股暂无分部数据）');
     return L.asOf + '（行情截至该日）' + p.m + '「' + p.n + '（' + p.c + '）」在看板里的客观数据：\n' +
-      '所属指数 ' + (p.themes.join('、') || '无（对照组）') + '，产业链环节 ' + (p.l || '—') + '，研报分类：' + (p.control ? p.note : p.cats.join('；')) + '；\n' +
+      '指数分层：' + ({ core: '核心指数成分', watch: '观察池', control: '对照组' }[p.tier] || '—') + '（' + (p.control ? p.note : p.why) + '）；所属指数 ' + (p.themes.join('、') || '无') + '，产业链环节 ' + (p.l || '—') + '，研报分类：' + (p.control ? p.note : p.cats.join('；')) + '；\n' +
       '最新一日涨跌 ' + (p.last ? pp(p.last.chg) : '—') + '，近一月 ' + (mem ? pp(mem.m1) : '—') + '，年初至今 ' + (mem ? pp(mem.ytd) : '—') + '；\n' +
       (v ? '总市值 ' + amt(v.cap, v.cur) + '，采用的倍数 ' + (v.main || '—') + ' ' + (v.mainV == null ? '—' : v.mainV) + '，近三年市销率分位 ' + (v.pct == null ? '—' : Math.round(v.pct)) + '；\n' : '估值：（暂缺）；\n') +
       (f ? '最新报告期（' + f.period + '）营业收入 ' + amt(f.rev, f.cur) + '（同比 ' + pp(f.revYoy) + '），归母净利润 ' + amt(f.np, f.cur) + '，毛利率 ' + (f.gm == null ? '—' : f.gm.toFixed(1) + '%') + '；\n' : '财务：（暂缺）；\n') +
