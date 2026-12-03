@@ -279,8 +279,12 @@ def event_cell(df: pd.DataFrame, bench: pd.DataFrame | None, market: str, ev: di
     if market == "A股" and {"high", "low"} <= set(df.columns):
         if df["high"].iloc[i0] == df["low"].iloc[i0] and abs(rs[i0]) > 0.045:
             flag = "一字板"
+    # 显著性：当日超额收益除以事件前 60 个交易日超额收益的标准差
+    ex = pd.Series(rs[max(1, i0 - 60):i0] - rb[max(1, i0 - 60):i0]).dropna()
+    sd = ex.std() if len(ex) >= 20 else None
+    z = r1((rs[i0] - rb[i0]) / sd, 2) if sd and sd > 0 and not pd.isna(rs[i0]) else None
     return {"t0": dates[i0], "d1": r1(cum(i0, i0)), "d5": r1(cum(i0, i0 + 4)), "d20": r1(cum(i0, i0 + 19)),
-            "raw": r1(rs[i0] * 100), "vol": vol, "flag": flag, "path": path}
+            "raw": r1(rs[i0] * 100), "vol": vol, "z": z, "flag": flag, "path": path}
 
 
 # ───────────────────────── 新闻与舆情 ─────────────────────────
@@ -374,12 +378,14 @@ def mood(sents: list[str]) -> dict | None:
 def fetch_news(pool: list[dict]) -> list[dict]:
     items: list[dict] = []
 
-    def add(title, when, src, url, region, tk=None):
+    def add(title, when, src, url, region, tk=None, text=None):
         title = re.sub(r"\s+", " ", str(title)).strip()
         if not title or not when:
             return
+        # 入选理由：命中的关键词，以及（个股新闻）关联的标的，供后台回溯
+        m = KEY_CN.search(text or title) or KEY_EN.search(text or title)
         items.append({"t": str(when)[:16], "title": title[:120], "src": src, "url": url or "", "region": region,
-                      "tag": tag_of(title), "tk": tk or []})
+                      "tag": tag_of(title), "tk": tk or [], "kw": m.group(0) if m else ""})
 
     # 财联社电报：只有最新若干条
     try:
@@ -387,7 +393,7 @@ def fetch_news(pool: list[dict]) -> list[dict]:
         for _, r in df.iterrows():
             text = f"{r.get('标题', '')} {r.get('内容', '')}"
             if KEY_CN.search(text):
-                add(r.get("标题") or str(r.get("内容"))[:60], f"{r.get('发布日期')} {r.get('发布时间')}", "财联社", "", "国内")
+                add(r.get("标题") or str(r.get("内容"))[:60], f"{r.get('发布日期')} {r.get('发布时间')}", "财联社", "", "国内", text=text)
         time.sleep(PAUSE)
     except Exception as e:
         ISSUES.append(f"财联社电报取数失败（{type(e).__name__}）")
@@ -804,11 +810,47 @@ def main() -> None:
             row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None else None)
         cells.append(row)
 
-    # 按事件类型汇总：各市场物理AI篮子成分的平均 1D 超额
-    type_stats = []
-    for t in evcfg["types"]:
-        idx = [i for i, e in enumerate(events) if e["type"] == t]
-        row = {"type": t, "n": len(idx), "markets": {}}
+    # 事件筛选：用三个维度判断事件有没有引起市场反应，按各市场物理AI指数成分统计
+    #   显著性：成分当日超额收益的 |z| 平均值 ≥ 1.0（无事件时约 0.8）
+    #   广度：|z| ≥ 2 的成分占比 ≥ 20%（无事件时约 5%）
+    #   成交：成分当日成交量 / 前 20 日均量 的中位数 ≥ 1.3
+    # 任一相关市场满足其中两项即保留：海外事件看三个市场，国内事件只看 A 股和港股
+    # events.json 里标 keep 的强制保留，标 drop（写明理由）的强制剔除；事件后还没有交易日的暂时保留
+    def med(xs):
+        xs = sorted(xs)
+        return None if not xs else (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2)
+    screen = []
+    for i, ev in enumerate(events):
+        per = {}
+        for m in ["A股", "港股", "美股"]:
+            cs = [cells[i][j] for j, p in enumerate(pool) if p["m"] == m and "物理AI" in p["themes"] and cells[i][j]]
+            zs = [abs(c["z"]) for c in cs if c.get("z") is not None]
+            vs = [c["vol"] for c in cs if c.get("vol") is not None]
+            if len(zs) < 3:
+                continue
+            mz, br, mv = sum(zs) / len(zs), sum(1 for z in zs if z >= 2) / len(zs), med(vs)
+            hits = (mz >= 1.0) + (br >= 0.2) + (mv is not None and mv >= 1.3)
+            per[m] = {"n": len(zs), "mz": r1(mz, 2), "br": r1(br * 100, 0), "mv": r1(mv, 2) if mv is not None else None, "hits": hits}
+        rel = [m for m in per if ev["origin"] == "海外" or m != "美股"]
+        best = max(per[m]["hits"] for m in rel) if rel else None
+        if ev.get("drop"):
+            keep, why = False, "人工剔除：" + ev["drop"]
+        elif ev.get("keep"):
+            keep, why = True, "人工标注保留"
+        elif best is None:
+            keep, why = True, "事件后的交易日还不够，暂时保留"
+        else:
+            keep = best >= 2
+            why = ("满足" if keep else "不满足") + "“任一相关市场至少两项达标”"
+        screen.append({"name": ev["name"], "d": ev["d"], "type": ev["type"], "origin": ev["origin"], "keep": keep, "why": why, "m": per})
+    keep_idx = [i for i, s_ in enumerate(screen) if s_["keep"]]
+    dropped = [s_ for s_ in screen if not s_["keep"]]
+    events = [events[i] for i in keep_idx]
+    cells = [cells[i] for i in keep_idx]
+
+    # 按“国内/海外 × 事件类型”汇总：各市场物理AI指数成分的平均超额；另给国内、海外两行合计
+    def summarize(idx, label, origin, kind):
+        row = {"type": label, "origin": origin, "kind": kind, "n": len(idx), "markets": {}, "evs": []}
         for m in ["A股", "港股", "美股"]:
             cols = [j for j, p in enumerate(pool) if p["m"] == m and "物理AI" in p["themes"]]
             vals = {"d1": [], "d5": [], "d20": []}
@@ -819,6 +861,11 @@ def main() -> None:
                         vals[k].append(sum(xs) / len(xs))
             row["markets"][m] = {"n": len(vals["d1"]), "up": sum(1 for v in vals["d1"] if v > 0),
                                  **{k: (r1(sum(v) / len(v)) if v else None) for k, v in vals.items()}}
+        # 逐次结果：同类事件少于 5 次时前端只列逐次结果，不给平均值
+        colsA = [j for j, p in enumerate(pool) if p["m"] == "A股" and "物理AI" in p["themes"]]
+        for i in idx:
+            xs = [cells[i][j]["d1"] for j in colsA if cells[i][j] and cells[i][j]["d1"] is not None]
+            row["evs"].append({"name": events[i]["name"], "d": events[i]["d"], "a1": r1(sum(xs) / len(xs)) if xs else None})
         # 对这类事件 1D 反应最大的三只标的（至少出现在两次事件里）
         sens = []
         for j, p in enumerate(pool):
@@ -826,7 +873,16 @@ def main() -> None:
             if len(xs) >= 2:
                 sens.append({"n": p["n"], "avg": r1(sum(xs) / len(xs)), "k": len(xs)})
         row["top"] = sorted(sens, key=lambda x: abs(x["avg"]), reverse=True)[:3]
-        type_stats.append(row)
+        return row
+
+    type_stats = []
+    for origin in ["海外", "国内"]:
+        oidx = [i for i, e in enumerate(events) if e["origin"] == origin]
+        type_stats.append(summarize(oidx, origin + "事件合计", origin, "total"))
+        for t in evcfg["types"]:
+            idx = [i for i in oidx if events[i]["type"] == t]
+            if idx:
+                type_stats.append(summarize(idx, t, origin, "type"))
 
     # 4. 近一月涨跌排行
     rankings = {}
@@ -896,6 +952,7 @@ def main() -> None:
         "events": events,
         "cells": cells,
         "types": type_stats,
+        "screen": {"dropped": dropped, "all": screen},
         "rankings": rankings,
         "calendar": cal,
         "news": news,

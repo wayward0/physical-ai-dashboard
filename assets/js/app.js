@@ -31,7 +31,7 @@
     track: '全部', region: '全部', playerMore: false, landRegion: '全部',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, purMore: false,
-    win: '1D', evType: '全部', picker: false, idx: '物理AI|A股', idxMore: false,
+    win: '1D', evType: '全部', evOrigin: '全部', picker: false, idx: '物理AI|A股', idxMore: false,
     sel: Array.isArray(savedSel) && savedSel.every(i => L.pool[i]) && savedSel.length ? savedSel : defaultSel(),
     cell: null, tl: null
   };
@@ -125,23 +125,21 @@
   function pageHead(no, name, q, lede) {
     return '<div class="page-h"><div><p class="page-k"><b>' + no + '</b>' + esc(name) + '</p><h1>' + esc(q) + '</h1></div><p class="page-lede">' + esc(lede) + '</p></div>';
   }
-  /* 卡片右下角的数据性质标签 */
-  function nature(k) {
-    if (k === true) return '<span class="tag tag--demo">演示数据</span>';
-    if (k === 'part') return '<span class="tag tag--demo">部分演示</span>';
-    if (k === 'live') return '<span class="tag tag--live">实际数据 · ' + md(L.asOf) + '</span>';
-    if (k === 'ifind') return '<span class="tag tag--live">iFinD · ' + md(L.val.asOf) + '</span>';
-    if (k === 'manual') return '<span class="tag">人工维护</span>';
-    if (k === 'method') return '<span class="tag">口径说明</span>';
-    return '<span class="tag">公开资料</span>';
-  }
+  /* 数据性质。前端只显示每日更新的卡片的更新日期；来源、口径和数据性质都登记到 REG，在内网的“方法与来源”页查看 */
+  const NATURE = { live: '程序每日抓取并计算', ifind: 'iFinD 每日取数', manual: '人工维护', method: '口径说明', 'true': '演示数据', part: '部分演示' };
+  const REG = {};       /* 页面 → [{no, title, src, nature, method}] */
+  let curPage = '';
   function card(o) {
+    (REG[curPage] = REG[curPage] || []).push({ no: o.no || '', title: o.title, src: o.src || '', nature: NATURE[String(o.demo)] || '公开资料', method: o.method || '' });
+    const upd = o.demo === 'live' ? L.asOf : o.demo === 'ifind' ? L.val.asOf : '';
     return '<section class="card" style="--span:' + (o.span || 12) + '"' + (o.id ? ' id="' + o.id + '"' : '') + '>' +
       '<header class="card-h"><div><h2>' + (o.no ? '<span class="no">' + o.no + '</span>' : '') + esc(o.title) + '</h2>' +
       (o.sub ? '<p class="sub">' + esc(o.sub) + '</p>' : '') + '</div>' + (o.tools || '') + '</header>' +
       '<div class="card-b">' + o.body + '</div>' +
-      '<footer class="card-f"><span class="src">' + (o.src ? '来源：' + esc(o.src) : '') + '</span>' + nature(o.demo) + '</footer></section>';
+      (upd ? '<footer class="card-f"><span></span><span class="tag tag--live">更新 ' + md(upd) + '</span></footer>' : '') + '</section>';
   }
+  /* 内网才显示“方法与来源”页；GitHub Pages 上不显示 */
+  const INTERNAL = !/github\.io$/.test(location.hostname);
   function seg(name, opts, cur, label) {
     return '<div class="seg" role="group" aria-label="' + esc(label || name) + '" data-seg="' + name + '">' +
       opts.map(v => '<button type="button" class="seg-b" data-v="' + esc(v) + '" aria-pressed="' + (v === cur) + '">' + esc(v) + '</button>').join('') + '</div>';
@@ -208,25 +206,34 @@
 
   /* 情绪倾向：正面用红、负面用绿（与涨跌同向），中性用灰；每段都写数字 */
   function moodBar(m, basis) {
-    if (!m || !m.n) return '<p class="note">情绪倾向：大模型接口尚未生效' + (L.llm && L.llm.note ? '（' + esc(L.llm.note) + '）' : '') + '，暂不显示。</p>';
+    if (!m || !m.n) return '';
     const parts = [['正面', m.pos, C.up, '#fff'], ['中性', m.neu, '#dfe3ea', C.ink], ['负面', m.neg, C.down, '#fff']].filter(p => p[1] > 0);
-    return '<div class="block-h">情绪倾向（' + esc(basis) + '，共 ' + m.n + ' 条，由 ' + esc(L.llm.model || '大模型') + ' 判断）</div>' +
+    return '<div class="block-h">情绪倾向（' + esc(basis) + '，共 ' + m.n + ' 条）</div>' +
       '<div class="segbar" role="img" aria-label="' + parts.map(p => p[0] + ' ' + p[1] + ' 条').join('，') + '">' +
       parts.map(p => '<span style="flex:' + p[1] + ';background:' + p[2] + ';color:' + p[3] + '" title="' + p[0] + ' ' + p[1] + ' 条">' + p[0] + ' ' + p[1] + '</span>').join('') + '</div>';
   }
 
   /* ───────────── 0 总览 ───────────── */
   /* 同类事件的历史表现，催化日历用 */
-  function hint(type) {
-    const t = L.types.find(x => x.type === type);
+  /* 同类事件少于 5 次时只列逐次结果，不算平均值 */
+  const evList = t => t.evs.filter(e => e.a1 != null).map(e => esc(e.name) + ' <b class="' + dir(e.a1) + '">' + pct(e.a1) + '</b>').join('；');
+  function hint(type, region) {
+    const origin = region === '国内' ? '国内' : '海外';
+    const t = L.types.find(x => x.kind === 'type' && x.type === type && x.origin === origin);
     if (!t || !t.markets['A股'] || !t.markets['A股'].n) return '';
     const a = t.markets['A股'];
-    if (a.n < 5) return '历史同类事件 ' + a.n + ' 次，样本不足，不给统计';
-    return '历史同类事件 ' + a.n + ' 次：A 股物理AI指数成分次日平均超额 <b class="' + dir(a.d1) + '">' + pct(a.d1) + '</b>，' + a.up + ' 次上涨；5 日 <b class="' + dir(a.d5) + '">' + pct(a.d5) + '</b>';
+    if (a.n < 5) return '历史同类' + origin + '事件，A 股物理AI指数成分次日超额：' + evList(t);
+    return '历史同类' + origin + '事件 ' + a.n + ' 次：A 股物理AI指数成分次日平均超额 <b class="' + dir(a.d1) + '">' + pct(a.d1) + '</b>，' + a.up + ' 次上涨；5 日 <b class="' + dir(a.d5) + '">' + pct(a.d5) + '</b>';
   }
   const repChip = id => { const r = L.reports[id]; return r ? '<a class="chip" href="' + esc(r.url) + '" target="_blank" rel="noopener" title="' + esc(r.org + '《' + r.title + '》' + r.d) + '">' + esc(r.org.replace('证券', '')) + ' ' + esc(r.d.slice(5)) + '</a>' : ''; };
+  /* 各指数覆盖什么：按成分的研报分类归纳 */
+  const INDEX_DESC = {
+    '世界模型': '开发和应用世界模型的公司：互动内容（游戏、影视）、物理仿真与工程软件、世界模型产品与数据服务；美股为布局世界模型的科技巨头。',
+    '物理AI': '让 AI 进入物理世界的链条：模型与机器人大脑、具身数据采集与数据服务、感知硬件、端侧 AI 模组与算力平台。',
+    '机器人': '机器人本体与供应链：整机、运动控制与执行部件、感知与控制，以及北美链等供应链制造企业。'
+  };
   /* 标的的入选依据，一句话 */
-  const why = p => (p.control ? '对照组：' + p.note : p.cats.join('；') + '（' + p.reps.map(id => (L.reports[id] || {}).org || id).filter((v, i, a) => a.indexOf(v) === i).join('、') + '）');
+  const why = p => (p.control ? '对照组：' + p.note : p.cats.join('；'));
   function boardCell(b) {
     if (!b || b.level == null) return '<div class="bd-cell bd-empty">无数据</div>';
     const key = b.theme + '|' + b.market;
@@ -250,13 +257,11 @@
       { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) + (r.since ? '<span class="muted" title="' + esc(r.since) + ' 上市，从上市首日起算"> 上市以来</span>' : '') }
     ].concat(L.val.ok && !b.composite ? [{ k: 'main', t: '采用的倍数', cls: 'nowrap', f: r => mainCell(r) }, { k: 'pct', t: '市销率三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }] : []), state.idxMore ? b.members : b.members.slice(0, 10)) +
       (b.members.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="idxMore">' + (state.idxMore ? '收起' : '显示全部 ' + b.members.length + ' 只成分') + '</button></div>' : '');
-    const usNote = b.market === '美股' ? '研报没有把美股公司列为推荐标的，这里的成分是研报正文重点论述的公司，数量较少。' : '';
-    const method = b.composite
-      ? '编制方法：美股、港股、A 股三个' + esc(b.theme) + '指数按等权合成，各市场用本币收益，未做汇率调整。'
-      : '编制方法：' + esc(L.rule) + '。基日 2026-01-02 = 100。' + usNote + (b.theme !== '机器人' && b.market === 'A股' ? '天娱数科曾被一篇研报列为受益标的，公司随后公告澄清无相关收入，未纳入。' : '');
-    box.innerHTML = '<div class="idx-h"><div><h3>' + esc(b.name) + '</h3><p class="sub">' + (b.composite ? '三个分市场指数合成' : '成分 ' + b.n + ' 只，等权') + ' · 截至 ' + esc(b.asOf) + '</p></div>' +
+    const desc = b.composite ? '美股、港股、A 股三个' + b.theme + '指数的合成。' + INDEX_DESC[b.theme] : INDEX_DESC[b.theme];
+    box.innerHTML = '<div class="idx-h"><div><h3>' + esc(b.name) + '</h3><p class="sub">' + (b.composite ? '由三个分市场指数组成' : '成分 ' + b.n + ' 只') + ' · 截至 ' + esc(b.asOf) + '</p></div>' +
       '<div class="stats stats--4">' + stat('最新点位', b.level.toFixed(1)) + stat('日涨跌', pct(b.day, 2), dir(b.day)) + stat('近一月', pct(b.m1, 1), dir(b.m1)) + stat('年初至今', pct(b.ytd, 1), dir(b.ytd)) + '</div></div>' +
-      '<div class="chart" id="idx-chart" style="height:250px"></div>' + rows + '<p class="note">' + method + '</p>';
+      '<p class="lead-note">指数内容：' + esc(desc) + '</p>' +
+      '<div class="chart" id="idx-chart" style="height:250px"></div>' + rows;
     const ser = [lineSeries(b.name, b.series, C.blue)];
     if (b.bench) ser.push(lineSeries('基准：' + b.bench.name, b.bench.series, '#9aa3b2', { lineStyle: { width: 1.5, color: '#9aa3b2' } }));
     if (b.ref) ser.push(lineSeries('参照：' + b.ref.name, b.ref.series, C.amber, { lineStyle: { width: 1.5, color: C.amber } }));
@@ -273,15 +278,19 @@
 
     el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '三个主题在四个市场的指数、最新新闻、接下来的催化和国内外舆情。') +
       '<div class="grid">' +
-      card({ title: '指数看板', sub: '基日 2026-01-02 = 100；点击任意一格，下方显示该指数的成分和走势', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
-        src: '新浪财经（行情）' + (L.val.ok ? '、iFinD（估值）' : '') }) +
-      card({ span: 8, title: '行业新闻', sub: '近 7 天，自动抓取，按关键词筛选；' + (L.llm && L.llm.ok ? '类别和是否可能构成催化由 ' + L.llm.model + ' 判断' : '类别由关键词规则判定'),
+      card({ title: '指数看板', sub: '三个主题、四个市场；点击任意一格，下方显示该指数包含哪些公司和走势', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
+        src: '新浪财经（行情）' + (L.val.ok ? '、iFinD（估值）' : ''),
+        method: '成分规则：' + L.rule + '。基日 2026-01-02 = 100。全球指数为美股、港股、A 股三个分市场指数等权合成，各市场用本币收益，未做汇率调整。研报没有把美股公司列为推荐标的，美股成分是研报正文重点论述的公司，数量较少。天娱数科曾被一篇研报列为受益标的，公司随后公告澄清无相关收入，未纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
+      card({ span: 8, title: '行业新闻', sub: '近 7 天',
         tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
         body: '<ul class="news" id="news"></ul><div class="more-row"><button type="button" class="btn-more" data-more="newsMore"></button></div>',
-        src: '财联社电报、东方财富个股新闻、36氪、Google DeepMind 与 NVIDIA 官方博客', demo: 'live' }) +
+        src: '财联社电报、东方财富个股新闻、36氪、Google DeepMind 与 NVIDIA 官方博客', demo: 'live',
+        method: '检索：财联社电报和 36氪按中文关键词筛选，东方财富个股新闻取标的池内全部 A 股、再按关键词筛选，海外两家官方博客按英文关键词筛选；去重后保留近 7 天，最多 60 条。归类：' +
+          (L.llm && L.llm.ok ? '类别、是否可能构成催化和中文翻译由 ' + L.llm.model + ' 判断。' : '大模型接口未生效，类别按关键词规则判定：含融资、收购、上市等为“资本”，含涨停、股价、板块等为“市场”，含发布、开源、量产、订单等为“产品”，其余为“动态”；海外新闻暂无翻译。') +
+          '每条新闻的入选理由（命中的关键词、关联标的）和原文链接见下方“新闻入选记录”。' }) +
       card({ span: 4, title: '催化日历', sub: '每条日程附历史同类事件的表现', tools: seg('calRegion', ['全部', '国内', '国外'], state.calRegion, '地区'),
         body: '<ul class="cal" id="cal"></ul>', demo: 'manual', src: '日程为人工维护，日期待核对；历史表现来自事件回溯' }) +
-      card({ span: 6, title: '国内舆情', sub: '标的池内 A 股在两个社区的热度', body: '<div id="cn"></div>', demo: 'live', src: '东方财富股吧人气榜、雪球关注热度' }) +
+      card({ span: 6, title: '国内舆情', sub: '标的池内 A 股在两个社区的热度', body: '<div id="cn"></div>', demo: 'live', src: '东方财富股吧人气榜、雪球关注热度', method: '百度指数和微信指数没有免费接口，暂缺。' }) +
       card({ span: 6, title: '海外舆情', sub: 'Hacker News 上相关帖子的数量和近 30 天的高分帖子', body: '<div id="hn"></div>', demo: 'live', src: 'Hacker News（Algolia 搜索接口）' }) +
       '</div>';
     drawIndex(); drawNews(); drawCal(); drawCn(); drawHn();
@@ -290,7 +299,7 @@
     const list = L.news.filter(n => (state.newsRegion === '全部' || n.region === state.newsRegion) && (state.newsTag === '全部' || n.tag === state.newsTag));
     const shown = state.newsMore ? list : list.slice(0, 10);
     $('#news').innerHTML = shown.map(n => '<li><time datetime="' + esc(n.t) + '">' + esc(n.t.slice(5)) + '</time><span class="tag">' + esc(n.tag) + '</span><div>' +
-      (n.url ? '<a class="news-t" href="' + esc(n.url) + '" target="_blank" rel="noopener">' + esc(n.zh || n.title) + '</a>' : '<span class="news-t">' + esc(n.zh || n.title) + '</span>') +
+      '<span class="news-t">' + esc(n.zh || n.title) + '</span>' +
       (n.zh ? '<div class="news-o">' + esc(n.title) + '</div>' : '') +
       '<div class="news-m"><span>' + esc(n.src) + ' · ' + esc(n.region) + '</span>' + (n.cat ? '<span class="tag tag--now">可能催化</span>' : '') + n.tk.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div></div></li>').join('') ||
       '<li class="empty">这个筛选条件下近 7 天没有新闻。</li>';
@@ -301,7 +310,7 @@
   function drawCal() {
     const list = L.calendar.filter(c => state.calRegion === '全部' || c.region === state.calRegion);
     $('#cal').innerHTML = list.map(c => {
-      const h = hint(c.type);
+      const h = hint(c.type, c.region);
       return '<li><div class="cal-d">' + esc(c.label) + '<small>' + esc(c.region) + '</small></div><div class="cal-t"><span class="tag">' + esc(c.type) + '</span>' + esc(c.title) +
         (h ? '<p class="cal-h">' + h + '</p>' : '') + '</div></li>';
     }).join('') || '<li class="empty">暂无日程。</li>';
@@ -316,14 +325,13 @@
       '<div class="block"><div class="block-h">雪球关注人数（万人），标的池内前 8 名；括号内为全市场排名</div>' +
       (xq.length ? barList(xq.map(x => ({ n: x.n, v: x.follow / 10000, rank: x.rank })), { nameW: 84, valW: 104, fmt: i => i.v.toFixed(1) + '<span class="muted">（' + i.rank + '）</span>' })
         : '<p class="note">本次更新没有取到雪球数据。</p>') + '</div>' +
-      '<div class="block">' + moodBar(L.mood && L.mood.cn, '近 7 天国内新闻标题') + '</div>' +
-      '<p class="note">百度指数和微信指数没有免费接口，暂缺。</p>';
+      '<div class="block">' + moodBar(L.mood && L.mood.cn, '近 7 天国内新闻标题') + '</div>';
   }
   function drawHn() {
     const top = L.hn.top || [];
     $('#hn').innerHTML = '<div class="chart" id="hn-chart" style="height:190px"></div>' +
       '<div class="block-h" style="margin-top:12px">近 30 天高分帖子</div>' +
-      (top.length ? '<ul class="hn">' + top.map(t => '<li><a href="' + esc(t.url) + '" target="_blank" rel="noopener" title="' + esc(t.title) + '">' + esc(t.zh || t.title) + '</a><span>' + esc(md(t.t)) + ' · ' + t.points + ' 分 · ' + t.comments + ' 评论</span></li>').join('') + '</ul>'
+      (top.length ? '<ul class="hn">' + top.map(t => '<li><b title="' + esc(t.title) + '">' + esc(t.zh || t.title) + '</b><span>' + esc(md(t.t)) + ' · ' + t.points + ' 分 · ' + t.comments + ' 评论</span></li>').join('') + '</ul>'
         : '<p class="note">近 30 天没有达到分数门槛的相关帖子，或本次没有取到。</p>') +
       '<div class="block" style="margin-top:16px">' + moodBar(L.mood && L.mood.ov, '海外新闻与高分帖子标题') + '</div>';
     const col = [C.blue, C.amber];
@@ -378,19 +386,19 @@
 
     const limits = '<ol class="limits">' + D.limits.map((l, i) => '<li><span class="i">0' + (i + 1) + '</span><div><b>' + esc(l.h) + '</b><p>' + esc(l.p) + '</p></div></li>').join('') + '</ol>';
 
-    el.innerHTML = pageHead('01', '技术演进', '现在有哪些模型，什么是主流', '先看近一年发布的模型和国内外各自流行的形态，再看技术路线、评判标准和历史节点。') +
+    el.innerHTML = pageHead('04', '技术演进', '技术怎么走到今天，现在有哪些模型', '先看关键节点和能力曲线，再看技术路线、产品参数和评判标准，最后是近一年发布的模型版图。') +
       '<div class="grid">' +
-      card({ no: '1.1', title: '当前模型版图', sub: '只收 2025 年 12 月以后发布或更新的模型；技术路线带 * 的为初步归类，待核对',
-        tools: seg('landRegion', ['全部', '国内', '国外'], state.landRegion, '地区'), body: '<div id="land"></div>', src: '各公司发布材料、《世界模型信息搜集》、研究笔记' }) +
-      card({ no: '1.2', span: 6, title: '国内外流行的产品形态', sub: '按上表计数：每种形态国内、国外各有几个模型', body: '<div class="chart" id="form-cnt" style="height:300px"></div>', src: '由 1.1 的模型版图统计' }) +
-      card({ no: '1.3', span: 6, title: '国内外采用的技术路线', sub: '按上表计数：每条路线国内、国外各有几个模型', body: '<div class="chart" id="route-cnt" style="height:300px"></div>', src: '由 1.1 的模型版图统计' }) +
-      card({ no: '1.4', title: '六条技术路线', sub: '按“预测什么”来分', body: routes, src: '《世界模型信息搜集》表 3' }) +
-      card({ no: '1.5', title: '模型评判标准', sub: '模型评分按这套标准逐项核对证据后再展示；原先的示意评分已撤下', body: rubric, demo: 'method', src: '《看板修改方案》3.5' }) +
-      card({ no: '1.6', title: '产品参数对比', sub: '生成时长、一致性、分辨率、帧率与动作接口', body: prodTbl, src: '各公司发布材料、《世界模型信息搜集》；未披露的字段留空' }) +
-      card({ no: '1.7', title: '五个已被公开承认的限制', body: limits, src: '36氪、东吴证券、OpenAI 页面' }) +
-      card({ no: '1.8', title: '关键技术节点', sub: '横向是五个阶段，纵向分学术、产品、资本三条线；点击节点看要点',
+      card({ no: '4.1', title: '关键技术节点', sub: '横向是五个阶段，纵向分学术、产品、资本三条线；点击节点看要点',
         tools: '<div class="tl-legend"><span><i></i>2025 年及以前</span><span><i class="now"></i>2026 年</span></div>', body: tl, src: '公开论文、产品发布与产业事件' }) +
-      card({ no: '1.9', title: '三条能力曲线', sub: '以 Genie 系列为例：分辨率与时长先行，帧率到 Genie 4 才跟上', body: '<div class="multi">' + multi + '</div>', src: '《数据看板参考》1.2、《世界模型信息搜集》表 2；Genie 2 帧率“不足 1fps”按 1 画，Genie 3 时长“数分钟”按 180 秒画' }) +
+      card({ no: '4.2', title: '三条能力曲线', sub: '以 Genie 系列为例：分辨率与时长先行，帧率到 Genie 4 才跟上', body: '<div class="multi">' + multi + '</div>', src: '《数据看板参考》1.2、《世界模型信息搜集》表 2', method: 'Genie 2 帧率“不足 1fps”按 1 画，Genie 3 时长“数分钟”按 180 秒画。' }) +
+      card({ no: '4.3', title: '六条技术路线', sub: '按“预测什么”来分', body: routes, src: '《世界模型信息搜集》表 3' }) +
+      card({ no: '4.4', title: '产品参数对比', sub: '生成时长、一致性、分辨率、帧率与动作接口', body: prodTbl, src: '各公司发布材料、《世界模型信息搜集》；未披露的字段留空' }) +
+      card({ no: '4.5', title: '五个已被公开承认的限制', body: limits, src: '36氪、东吴证券、OpenAI 页面' }) +
+      card({ no: '4.6', title: '模型评判标准', sub: '模型评分按这套标准逐项核对证据后再展示', body: rubric, demo: 'method', src: '《看板修改方案》3.5' }) +
+      card({ no: '4.7', title: '当前模型版图', sub: '只收 2025 年 12 月以后发布或更新的模型',
+        tools: seg('landRegion', ['全部', '国内', '国外'], state.landRegion, '地区'), body: '<div id="land"></div>', src: '各公司发布材料、《世界模型信息搜集》、研究笔记', method: '技术路线带 * 的不在《世界模型信息搜集》表 3 中，为初步归类，待核对。' }) +
+      card({ no: '4.8', span: 6, title: '国内外流行的产品形态', sub: '按上表计数：每种形态国内、国外各有几个模型', body: '<div class="chart" id="form-cnt" style="height:300px"></div>', src: '由 4.7 的模型版图统计' }) +
+      card({ no: '4.9', span: 6, title: '国内外采用的技术路线', sub: '按上表计数：每条路线国内、国外各有几个模型', body: '<div class="chart" id="route-cnt" style="height:300px"></div>', src: '由 4.7 的模型版图统计' }) +
       '</div>';
 
     drawLand();
@@ -433,8 +441,8 @@
     $('#land').innerHTML = table([
       { k: 'n', t: '模型', cls: 'strong' }, { k: 'org', t: '机构', cls: 'nowrap' },
       { k: 'region', t: '地区', f: r => '<span class="tag ' + (r.region === '国内' ? 'tag--blue' : 'tag--now') + '">' + r.region + '</span>' },
-      { k: 'route', t: '技术路线', f: r => esc(r.route.replace('*', '')) + (r.route.indexOf('*') > -1 ? '<span class="muted" title="不在表 3 中，初步归类，待核对">*</span>' : '') },
-      { k: 'form', t: '产品形态' }, { k: 't', t: '最新发布', cls: 'tnum nowrap muted' }, { k: 'open', t: '开放方式', cls: 'nowrap' }, { k: 'src', t: '来源', cls: 'muted nowrap' }
+      { k: 'route', t: '技术路线', f: r => esc(r.route.replace('*', '')) + (r.route.indexOf('*') > -1 ? '<span class="muted">*</span>' : '') },
+      { k: 'form', t: '产品形态' }, { k: 't', t: '最新发布', cls: 'tnum nowrap muted' }, { k: 'open', t: '开放方式', cls: 'nowrap' }
     ], list.slice().sort((a, b) => (a.t < b.t ? 1 : -1)));
   }
   on.landRegion = drawLand;
@@ -452,13 +460,13 @@
         '<div class="steps" role="img" aria-label="当前阶段：' + D.vehicleStages[v.stage] + '">' + D.vehicleStages.map((s, i) => '<i class="' + (i <= v.stage ? 'on' : '') + '"></i>').join('') + '</div>' +
         '<span class="veh-note">' + esc(v.note) + '</span></div>').join('') + '</div>';
 
-    el.innerHTML = pageHead('02', '企业与产业链', '谁在真做、做到什么程度', '先看玩家和车端量产进度，再顺着产业链六个环节找到对应标的。') +
+    el.innerHTML = pageHead('03', '企业与产业链', '产业链上有哪些公司、谁在真做', '先看产业链六个环节和对应标的，再看代表企业的布局，最后是车端量产进度。') +
       '<div class="grid">' +
-      card({ no: '2.1', title: '玩家版图', sub: '代表企业的世界模型布局', body: '<div id="players"></div>', src: '公司发布材料、《世界模型信息搜集》' }) +
-      card({ no: '2.2', title: '车端量产进度', sub: '世界模型从发布到装车走到了哪一步', body: veh, src: '公司发布材料；阶段划分为本看板判断' }) +
-      card({ no: '2.3', title: '产业链分层', sub: '六个环节的代表公司和标的池内的数量；点击环节可筛选下方标的', body: '<div class="chain" id="chain-flow"></div>', src: '券商研报的产业链梳理；数量按标的池统计' }) +
-      card({ no: '2.4', id: 'stocks-card', title: '标的池', sub: '指数成分和事件回溯都从这里取标的；每只都列出研报给它的分类和出处',
-        body: '<div id="stocks"></div>', demo: 'live', src: '成分依据券商研报的相关标的名单；最新涨跌来自新浪财经' }) +
+      card({ no: '3.1', title: '产业链分层', sub: '六个环节的代表公司和标的池内的数量；点击环节可筛选下方标的', body: '<div class="chain" id="chain-flow"></div>', src: '券商研报的产业链梳理；数量按标的池统计' }) +
+      card({ no: '3.2', id: 'stocks-card', title: '标的池', sub: '指数成分和事件回溯都从这里取标的',
+        body: '<div id="stocks"></div>', demo: 'live', src: '成分依据券商研报的相关标的名单；最新涨跌来自新浪财经', method: '入选规则：' + L.rule + '。分类沿用研报原文；每只标的对应的研报见下方“标的入选依据”。' }) +
+      card({ no: '3.3', title: '玩家版图', sub: '代表企业的世界模型布局', body: '<div id="players"></div>', src: '公司发布材料、《世界模型信息搜集》' }) +
+      card({ no: '3.4', title: '车端量产进度', sub: '世界模型从发布到装车走到了哪一步', body: veh, src: '公司发布材料；阶段划分为本看板判断' }) +
       '</div>';
     drawPlayers(); drawChain(); drawStocks();
   }
@@ -493,12 +501,10 @@
         { k: 'n', t: '标的', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'm', t: '市场', cls: 'nowrap' },
         { k: 'l', t: '环节', f: r => '<span class="tag tag--blue">' + esc(r.l) + '</span>' },
         { k: 'themes', t: '所属指数', f: r => r.themes.length ? '<div class="chips">' + r.themes.map(t => '<span class="chip">' + esc(t) + '</span>').join('') + '</div>' : '<span class="muted">对照组，不进指数</span>' },
-        { k: 'cats', t: '研报给出的分类', f: r => (r.control ? '<span class="muted">' + esc(r.note) + '</span>' : esc(r.cats.join('；'))) },
-        { k: 'reps', t: '依据', f: r => r.reps.length ? '<div class="chips">' + r.reps.map(repChip).join('') + '</div>' : '<span class="muted">—</span>' },
+        { k: 'cats', t: '分类', f: r => (r.control ? '<span class="muted">' + esc(r.note) + '</span>' : esc(r.cats.join('；'))) },
         { k: 'last', t: '最新涨跌', num: true, f: r => r.last ? '<span class="' + dir(r.last.chg) + '">' + pct(r.last.chg, 2) + '</span>' : '—' }
       ], list.slice().sort((a, b) => b.reps.length - a.reps.length)) +
-      (list.length ? '' : '<p class="note">这个组合下暂无标的。</p>') +
-      '<p class="note">入选规则：' + esc(L.rule) + '。分类沿用研报原文；同一家公司被多篇研报提到时，依据一栏全部列出。</p>';
+      (list.length ? '' : '<p class="note">这个组合下暂无标的。</p>');
   }
   on.mkt = drawStocks;
   on.layer = () => { drawChain(); drawStocks(); };
@@ -546,35 +552,31 @@
   const winKey = () => ({ '1D': 'd1', '5D': 'd5', '20D': 'd20' }[state.win]);
   function renderMarket(el) {
     const rank = MKT_ORDER.slice().reverse().map(k => '<div><div class="rank-h"><span>' + k + '</span></div>' + barList(L.rankings[k] || [], { delta: true, d: 1, nameW: 78 }) + '</div>').join('');
-    const heatDefs = table([
-      { k: 'k', t: '指标', cls: 'strong nowrap' }, { k: 'def', t: '统计口径' }, { k: 'src', t: '数据源' },
-      { k: 'status', t: '接入状态', f: r => '<span class="rev ' + (r.status.indexOf('已接入') > -1 ? 'rev--yes' : '') + '">' + esc(r.status) + '</span>' }
-    ], D.heatDefs) + '<p class="note">关键词：' + esc(D.keywords) + '。修改关键词会让前后数据不可比，每次变更都留记录。</p>';
-    const valDefs = '<div class="block" style="margin-top:24px"><div class="block-h">口径</div>' + table([{ k: 'c', t: '情形', cls: 'strong' }, { k: 'm', t: '采用的倍数' }, { k: 'src', t: '数据源' }], D.valDefs) +
-      '<ul class="rules"><li>“采用的倍数”按上表选择：A 股盈利且覆盖机构不少于 3 家用 2026E 预测市盈率，其余用市销率 TTM。</li>' +
-      '<li>三年分位统一按市销率 TTM 计算，不跟随“采用的倍数”：免费试用账号取不到预测市盈率的历史序列，而市销率对亏损公司也有意义。分位是当前值在该股自身近三年取值中的百分位，所以不同公司之间可以比较。</li>' +
-      '<li>iFinD 对三年序列返回约 100 个采样点，分位按这些采样点计算；上市不足一年的不计算分位。</li>' +
-      '<li>2026E、2027E 对应 iFinD 的 FY1、FY2。港股和美股的一致预期在当前账号下取不全，只展示 TTM 倍数。港股、美股市值分别为港元、美元。</li>' +
-      '<li>个股热度分位需要先积累一段时间的热度数据，所以原来的“热度与估值”散点图暂时撤下。</li></ul></div>';
     const b = L.bench;
+    const evTypes = ['全部'].concat(L.types.filter(t => t.kind === 'type').map(t => t.type).filter((v, i, a) => a.indexOf(v) === i));
+    const valMethod = '“采用的倍数”：A 股盈利且覆盖机构不少于 3 家用 2026E 预测市盈率，其余用市销率 TTM。三年分位统一按市销率 TTM 计算，不跟随“采用的倍数”：免费试用账号取不到预测市盈率的历史序列，而市销率对亏损公司也有意义；分位是当前值在该股自身近三年取值中的百分位，所以不同公司之间可以比较。' +
+      'iFinD 对三年序列返回约 100 个采样点，分位按这些采样点计算；上市不足一年的不计算分位。2026E、2027E 对应 iFinD 的 FY1、FY2。港股和美股的一致预期在当前账号下取不全，只展示 TTM 倍数。港股、美股市值分别为港元、美元。个股热度分位需要先积累一段时间的热度数据，“热度与估值”散点图暂时撤下。';
 
-    el.innerHTML = pageHead('03', '事件与市场', '事件有没有被定价', '把每次发布和交易放到同一张表里，看哪些标的当天有反应、反应能不能留住。') +
+    el.innerHTML = pageHead('02', '事件与市场', '事件有没有被定价', '把有市场影响的发布和交易放到同一张表里，看哪些标的当天有反应、反应能不能留住。') +
       '<div class="filters"><div class="f-group"><span class="f-label">超额收益窗口</span>' + seg('win', ['1D', '5D', '20D'], state.win, '超额收益窗口') + '</div>' +
-      '<div class="f-group"><span class="f-label">事件类型</span>' + seg('evType', ['全部'].concat(L.types.map(t => t.type)), state.evType, '事件类型') + '</div></div>' +
+      '<div class="f-group"><span class="f-label">事件来源</span>' + seg('evOrigin', ['全部', '海外', '国内'], state.evOrigin, '事件来源') + '</div>' +
+      '<div class="f-group"><span class="f-label">事件类型</span>' + seg('evType', evTypes, state.evType, '事件类型') + '</div></div>' +
       '<div class="grid">' +
-      card({ no: '3.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；点击格子看前后走势',
+      card({ no: '2.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；点击格子看前后走势',
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
         body: '<div id="picker" hidden></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
-        src: '行情来自新浪财经。超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日' }) +
-      card({ no: '3.2', title: '按事件类型汇总', sub: '各市场物理AI指数成分的平均超额收益；催化日历的历史提示取自这张表', body: '<div id="types"></div>', demo: 'live', src: '由 3.1 的回溯结果汇总；同类事件少于 5 次的标注样本不足' }) +
-      card({ title: '三地涨跌排行', sub: '标的池内近一月（21 个交易日）涨跌幅，各取前 5 名和后 3 名', body: '<div class="rank-grid">' + rank + '</div>', demo: 'live', src: '新浪财经' }) +
-      card({ no: '3.3', title: '相关板块指数', sub: '2026-01-02 = 100，日度', body: '<div class="chart" id="idx" style="height:340px"></div><div class="legend-n" id="idx-ev"></div>' +
-        '<p class="note">物理AI为总览页的 A 股物理AI指数。算力没有找到合适的中证指数，暂用云计算与大数据指数代替，待定。</p>', demo: 'live', src: '中证指数公司；物理AI指数由新浪财经行情计算' }) +
+        src: '行情来自新浪财经',
+        method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”。' }) +
+      card({ no: '2.2', title: '按事件类型汇总', sub: '各市场物理AI指数成分的平均超额收益，国内、海外分开统计', body: '<div id="types"></div>', demo: 'live', src: '由 2.1 的回溯结果汇总',
+        method: '同类事件少于 5 次时不算平均值，只列逐次结果（A 股物理AI指数成分当日平均超额）。' }) +
+      card({ no: '2.3', title: '三地涨跌排行', sub: '标的池内近一月（21 个交易日）涨跌幅，各取前 5 名和后 3 名', body: '<div class="rank-grid">' + rank + '</div>', demo: 'live', src: '新浪财经' }) +
+      card({ no: '2.4', title: '相关板块指数', sub: '日度走势对比', body: '<div class="chart" id="idx" style="height:340px"></div><div class="legend-n" id="idx-ev"></div>', demo: 'live', src: '中证指数公司；物理AI指数由新浪财经行情计算',
+        method: '2026-01-02 = 100。物理AI为总览页的 A 股物理AI指数。算力没有找到合适的中证指数，暂用云计算与大数据指数代替，待定。' }) +
       (L.val.ok
-        ? card({ no: '3.4', title: '估值', sub: '当前倍数、一致预期与近三年市销率分位；先看各指数的整体位置，再看个股', body: valSummary() + '<div id="val" style="margin-top:20px"></div>' + valDefs, demo: 'ifind', src: 'iFinD（同花顺），' + L.val.asOf + ' 取数' })
-        : card({ no: '3.4', title: '估值口径', sub: 'iFinD 数据本次未取到，先展示算法', body: valDefs, demo: 'method', src: '《看板修改方案》3.4' })) +
-      card({ no: '3.5', title: '事件热度：口径与接入状态', sub: '四个指标各自怎么统计、数据从哪来', body: heatDefs, demo: 'method', src: '《看板修改方案》3.3' }) +
+        ? card({ no: '2.5', title: '估值', sub: '当前倍数、一致预期与近三年市销率分位；先看各指数的整体位置，再看个股', body: valSummary() + '<div id="val" style="margin-top:20px"></div>', demo: 'ifind', src: 'iFinD（同花顺），' + L.val.asOf + ' 取数', method: valMethod })
+        : '') +
       '</div>';
+    (REG.market = REG.market || []).push({ no: '', title: '事件热度口径', src: '《看板修改方案》3.3', nature: '口径说明', method: '', heat: true });
 
     drawPicker(); drawMatrix(); drawCell(); drawTypes(); if (L.val.ok) drawVal();
 
@@ -595,7 +597,7 @@
         xAxis: catAxis(L.chart.dates, { boundaryGap: false, axisLabel: Object.assign({ interval: 21, margin: 26 }, TXT) }), yAxis: valAxis({ scale: true }), series: s
       });
       $('#idx-ev').innerHTML = marks.map((m, i) => '<span><b>' + (i + 1) + '</b>' + esc(m.name) + '</span>').join('') +
-        '<span class="muted">　指数全称：' + L.chart.series.map(x => esc(x.name)).join('；') + '</span>';
+        '<span class="muted">　' + L.chart.series.map(x => esc(x.name)).join('；') + '</span>';
     }
   }
   function drawPicker() {
@@ -618,7 +620,7 @@
   }
   function drawMatrix() {
     const k = winKey(), cap = { d1: 10, d5: 15, d20: 25 }[k];
-    const evs = L.events.map((e, i) => i).filter(i => state.evType === '全部' || L.events[i].type === state.evType);
+    const evs = L.events.map((e, i) => i).filter(i => (state.evType === '全部' || L.events[i].type === state.evType) && (state.evOrigin === '全部' || L.events[i].origin === state.evOrigin));
     if (!state.cell || evs.indexOf(state.cell.e) < 0 || !L.cells[state.cell.e][state.cell.s]) {
       state.cell = null;
       const pref = L.events.findIndex(e => e.name.indexOf('Project Genie') > -1), ps = L.pool.findIndex(p => p.n === 'Unity');
@@ -629,7 +631,7 @@
       state.sel.map(s => '<th scope="col" title="' + esc(why(L.pool[s])) + '">' + esc(L.pool[s].n) + '<small>' + L.pool[s].m + '</small></th>').join('') + '</tr></thead><tbody>' +
       evs.map(ei => {
         const e = L.events[ei];
-        return '<tr><th scope="row" title="' + esc(e.type + ' · 来源：' + e.src) + '"><small>' + esc(e.d.slice(2)) + '</small>' + esc(e.name) + '</th>' + state.sel.map(si => {
+        return '<tr><th scope="row" title="' + esc(e.origin + ' · ' + e.type) + '"><small>' + esc(e.d.slice(2)) + ' · ' + esc(e.origin) + '</small>' + esc(e.name) + '</th>' + state.sel.map(si => {
           const c = L.cells[ei][si];
           if (!c) return '<td class="na" title="当时未上市，或上市不足 20 个交易日">—</td>';
           const v = c[k];
@@ -647,12 +649,12 @@
     if (!state.cell) { box.innerHTML = '<p class="note">点击矩阵里的任意格子，查看该标的在事件前后的累计超额收益。</p>'; return; }
     const e = L.events[state.cell.e], s = L.pool[state.cell.s], c = L.cells[state.cell.e][state.cell.s];
     const stat = (l, v, cls) => '<div><div class="stat-l">' + l + '</div><div class="stat-v ' + (cls || '') + '">' + v + '</div></div>';
-    box.innerHTML = '<h3>' + esc(s.n) + ' × ' + esc(e.name) + '</h3><p class="sub">' + esc(e.type) + ' · 事件日 ' + esc(e.d) + '，按 ' + esc(c.t0) + ' 计（' + s.m + '）</p>' +
+    box.innerHTML = '<h3>' + esc(s.n) + ' × ' + esc(e.name) + '</h3><p class="sub">' + esc(e.origin) + esc(e.type) + ' · 事件日 ' + esc(e.d) + '，按 ' + esc(c.t0) + ' 计（' + s.m + '）</p>' +
       '<div class="stats">' + stat('1D 超额', pct(c.d1), dir(c.d1)) + stat('5D 超额', pct(c.d5), dir(c.d5)) + stat('20D 超额', pct(c.d20), dir(c.d20)) + '</div>' +
       '<div class="chart" id="car" style="height:190px"></div>' +
       '<div class="stats stats--2">' + stat('当日涨跌幅', pct(c.raw), dir(c.raw)) + stat('当日成交量', c.vol == null ? '—' : c.vol.toFixed(1) + ' 倍<span class="stat-l">　对比前 20 日均量</span>') + '</div>' +
       (c.flag ? '<p class="note">当日为' + c.flag + '，无法正常成交，收益率不代表真实可得收益。</p>' : '') +
-      '<p class="note">基准：' + esc((L.bench[s.m] || {}).name || '无') + '。曲线为相对事件前一日收盘的累计超额收益。</p>';
+      '<p class="note">曲线为相对事件前一日收盘的累计超额收益。</p>';
     const xs = c.path.map((v, i) => { const t = i - 5; return t === 0 ? 'T' : (t > 0 ? 'T+' + t : 'T' + t); });
     const lastV = c.path[c.path.length - 1];
     const lineCol = lastV >= 0 ? C.up : C.down;
@@ -667,20 +669,37 @@
       })]
     });
   }
+  /* 通过筛选的比例：国内事件多数没有引起明显反应，这是比平均值更稳健的对比 */
+  function passRate() {
+    const all = (L.screen && L.screen.all || []).filter(e => e.why.indexOf('人工') < 0);
+    const r = o => { const xs = all.filter(e => e.origin === o); return xs.filter(e => e.keep).length + ' / ' + xs.length; };
+    return all.length ? '能引起明显市场反应、通过筛选的事件：海外 ' + r('海外') + '，国内 ' + r('国内') + '；表中只统计通过筛选的事件。' : '';
+  }
   function drawTypes() {
     const v = x => (x == null ? '—' : '<span class="' + dir(x) + '">' + pct(x) + '</span>');
-    $('#types').innerHTML = table([
-      { k: 'type', t: '事件类型', cls: 'strong nowrap', f: r => esc(r.type) + (r.n < 5 ? ' <span class="tag tag--demo">样本不足</span>' : '') },
+    const few = r => r.n < 5;
+    const rows = L.types.filter(t => t.n && (state.evOrigin === '全部' || t.origin === state.evOrigin) && (state.evType === '全部' || t.kind === 'total' || t.type === state.evType));
+    const cellA = (r, k) => (few(r) ? '' : v(r.markets['A股'][k]));
+    const tot = o => L.types.find(t => t.kind === 'total' && t.origin === o);
+    const cn = tot('国内'), ov = tot('海外');
+    const cmp = cn && ov && cn.n && ov.n
+      ? '<p class="lead-note">海外事件后，物理AI指数成分次日平均超额：A 股 <b class="' + dir(ov.markets['A股'].d1) + '">' + pct(ov.markets['A股'].d1) + '</b>、美股 <b class="' + dir(ov.markets['美股'].d1) + '">' + pct(ov.markets['美股'].d1) + '</b>（' + ov.n + ' 次）；' +
+        '国内事件后：A 股 <b class="' + dir(cn.markets['A股'].d1) + '">' + pct(cn.markets['A股'].d1) + '</b>、美股 <b class="' + dir(cn.markets['美股'].d1) + '">' + pct(cn.markets['美股'].d1) + '</b>（' + cn.n + ' 次）。' +
+        (Math.abs(cn.markets['A股'].d1) < Math.abs(ov.markets['A股'].d1) ? '国内事件对 A 股、美股的影响整体偏小。' : '') + passRate() + '</p>'
+      : '';
+    $('#types').innerHTML = cmp + table([
+      { k: 'type', t: '事件类型', cls: 'strong nowrap', f: r => (r.kind === 'total' ? esc(r.type) : '<span class="muted">' + esc(r.origin) + '</span> ' + esc(r.type)) },
       { k: 'n', t: '次数', num: true },
-      { k: 'a1', t: 'A 股 1D', num: true, f: r => v(r.markets['A股'].d1) }, { k: 'a5', t: 'A 股 5D', num: true, f: r => v(r.markets['A股'].d5) },
-      { k: 'a20', t: 'A 股 20D', num: true, f: r => v(r.markets['A股'].d20) },
-      { k: 'up', t: 'A 股次日上涨', num: true, f: r => r.markets['A股'].n ? r.markets['A股'].up + ' / ' + r.markets['A股'].n : '—' },
-      { k: 'h1', t: '港股 1D', num: true, f: r => v(r.markets['港股'].d1) }, { k: 'u1', t: '美股 1D', num: true, f: r => v(r.markets['美股'].d1) },
-      { k: 'top', t: '1D 反应最大的标的（平均超额）', f: r => r.top.length ? r.top.map(t => esc(t.n) + ' <span class="' + dir(t.avg) + '">' + pct(t.avg) + '</span>').join('　') : '<span class="muted">只有 1 次事件，不统计</span>' }
-    ], L.types.filter(t => t.n));
+      { k: 'a1', t: 'A 股 1D', num: true, f: r => cellA(r, 'd1') }, { k: 'a5', t: 'A 股 5D', num: true, f: r => cellA(r, 'd5') },
+      { k: 'a20', t: 'A 股 20D', num: true, f: r => cellA(r, 'd20') },
+      { k: 'up', t: 'A 股次日上涨', num: true, f: r => (few(r) ? '' : r.markets['A股'].n ? r.markets['A股'].up + ' / ' + r.markets['A股'].n : '—') },
+      { k: 'h1', t: '港股 1D', num: true, f: r => (few(r) ? '' : v(r.markets['港股'].d1)) }, { k: 'u1', t: '美股 1D', num: true, f: r => (few(r) ? '' : v(r.markets['美股'].d1)) },
+      { k: 'top', t: '逐次结果 / 1D 反应最大的标的', f: r => (few(r) ? '<span class="muted">A 股次日：</span>' + (evList(r) || '—')
+        : r.top.length ? r.top.map(t => esc(t.n) + ' <span class="' + dir(t.avg) + '">' + pct(t.avg) + '</span>').join('　') : '—') }
+    ], rows);
   }
   on.win = drawMatrix;
-  on.evType = () => { drawMatrix(); drawCell(); };
+  on.evType = on.evOrigin = () => { drawMatrix(); drawCell(); drawTypes(); };
 
   /* ───────────── 4 基本面与资本化 ───────────── */
   const FX = () => L.fx || {};
@@ -689,19 +708,17 @@
   const toUsd = (amt, cur) => { const r = FX()[curKey(cur)]; return amt == null || r == null ? null : amt * r; };
   function renderCapital(el) {
     const kpi = k => '<div class="kpi"><div class="kpi-l">' + esc(k.label) + '</div><div class="kpi-v">' + esc(k.value) + '<small>' + esc(k.unit) + '</small></div>' +
-      '<div class="kpi-n">' + esc(k.note) + '</div><div class="kpi-s"><span>来源：' + esc(k.src) + '</span></div></div>';
+      '<div class="kpi-n">' + esc(k.note) + '</div></div>';
     const fc = table([
-      { k: 'scope', t: '口径', cls: 'strong' }, { k: 'v', t: '预测' }, { k: 'src', t: '原始机构', cls: 'nowrap' }, { k: 'via', t: '引用途径', cls: 'muted nowrap' },
-      { k: 'level', t: '来源核对状态', f: r => '<span class="rev">' + esc(r.level) + '</span>' }
-    ], D.forecasts) + '<p class="note">各家口径不同，最小的是数十亿美元，最大的以万亿美元计，所以并列展示，不取单一数字。来源分三级：官方统计和行业协会、产业咨询机构、券商研报；研报只用于观点，数据要追溯到原始报告。</p>';
+      { k: 'scope', t: '口径', cls: 'strong' }, { k: 'v', t: '预测' }, { k: 'src', t: '预测机构', cls: 'nowrap' }
+    ], D.forecasts) + '<p class="note">各家口径不同，最小的是数十亿美元，最大的以万亿美元计，所以并列展示，不取单一数字。</p>';
 
     const leads = L.news.filter(n => /订单|中标|下单|签约|采购|交付/.test(n.title));
     const ledger = (leads.length ? table([
       { k: 't', t: '日期', cls: 'tnum nowrap muted', f: r => esc(r.t.slice(0, 10)) }, { k: 'tk', t: '公司', cls: 'strong nowrap', f: r => esc(r.tk.join('、') || '—') },
-      { k: 'title', t: '内容', f: r => (r.url ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>' : esc(r.title)) },
-      { k: 'src', t: '来源', cls: 'nowrap' }, { k: 'x', t: '披露方式', f: () => '<span class="rev rev--no">媒体报道，未经公告确认</span>' }
-    ], leads) : '<p class="note">近 7 天的新闻里没有抓到订单线索。</p>') +
-      '<p class="note">披露方式分交易所公告、中标公告、公司新闻稿、媒体报道四类，汇总统计只计前两类。目前只有从新闻里自动抓到的线索，公告类订单待人工整理。</p>';
+      { k: 'title', t: '内容', f: r => esc(r.title) },
+      { k: 'x', t: '状态', f: () => '<span class="rev rev--no">媒体报道，未经公告确认</span>' }
+    ], leads) : '<p class="note">近 7 天的新闻里没有抓到订单线索。</p>');
 
     const ipoRows = (L.ipo || []).map(r => ({ n: r.n, ex: r.m === 'A股' ? '科创板' : '港交所', d: r.d, price: r.price, cur: CUR[r.cur] || r.cur, raise: r.raise, day1: r.day1, note: '' }))
       .concat([{ n: D.momenta.n, ex: D.momenta.ex, d: D.momenta.d, price: D.momenta.price, cur: D.momenta.cur, raise: D.momenta.raise, day1: D.momenta.day1, note: D.momenta.note }])
@@ -710,8 +727,8 @@
       { k: 'n', t: '公司', cls: 'strong nowrap' }, { k: 'ex', t: '上市地', cls: 'nowrap' }, { k: 'd', t: '上市日期', cls: 'tnum nowrap muted' },
       { k: 'price', t: '发行价', num: true, f: r => (r.price == null ? '—' : r.price + ' ' + esc(r.cur)) },
       { k: 'raise', t: '募资额（亿）', num: true, f: r => (r.raise == null ? '—' : num(r.raise, 2) + ' ' + esc(r.cur)) },
-      { k: 'day1', t: '首日涨幅', num: true, f: r => '<span class="' + dir(r.day1) + '">' + pct(r.day1, r.day1 != null && Math.abs(r.day1) < 10 ? 2 : 1) + '</span>' + (r.note ? '<span class="muted" title="' + esc(r.note) + '">*</span>' : '') }
-    ], ipoRows) + '<p class="note">群核科技、宇树科技的发行价与募资额来自 iFinD，首日涨幅按上市首日收盘价对发行价计算；Momenta 不在标的池，数据来自新华网和 21 世纪经济报道，首日涨幅为开盘价口径。</p>';
+      { k: 'day1', t: '首日涨幅', num: true, f: r => '<span class="' + dir(r.day1) + '">' + pct(r.day1, r.day1 != null && Math.abs(r.day1) < 10 ? 2 : 1) + '</span>' + (r.note ? '<span class="muted">*</span>' : '') }
+    ], ipoRows);
 
     const gap = D.dataGap, mixCol = [C.blue, C.teal, C.amber];
     const gapHtml = '<div class="block"><div class="block-h">高质量真实交互数据：存量对比训练通用模型所需</div>' +
@@ -726,23 +743,27 @@
     const nOk = pu.rows.filter(r => r.status === 'ok').length, nNone = pu.rows.filter(r => r.status === 'none').length, nMem = pu.rows.filter(r => r.status !== 'clarified').length;
     const fx = FX();
 
-    el.innerHTML = pageHead('04', '基本面与资本化', '收入是否兑现、钱往哪走', '市场规模看需求，财务和业务纯度看兑现，融资并购和 IPO 看资金去向。') +
+    el.innerHTML = pageHead('01', '基本面与资本化', '收入是否兑现、钱往哪走', '先看相关公司的财务和收入兑现，再看融资、并购与 IPO，最后是市场规模和数据供给。') +
       '<div class="grid">' +
-      '<div class="kpis kpis--4">' + D.kpis.map(kpi).join('') + '</div>' +
-      card({ no: '4.1', title: '市场规模预测对比', sub: '只列原报告给出的数字，并标注来源核对状态', body: fc, src: '研究笔记汇总的券商研报及其转引的咨询机构' }) +
-      card({ no: '4.2', title: '相关公司财务', sub: '指数成分股最新报告期；金额单位亿（本币），点击表头排序',
-        tools: seg('finMkt', ['全部', 'A股', '港股', '美股'], state.finMkt, '市场'), body: '<div id="fin"></div>', demo: L.fin && L.fin.ok ? 'ifind' : 'method', src: 'iFinD（同花顺）' }) +
-      card({ no: '4.3', title: '业务纯度与收入兑现', sub: 'A 股成分股中，物理AI相关分部收入占比与公司营收增速',
+      card({ no: '1.1', title: '相关公司财务', sub: '指数成分股最新报告期，按 A 股、港股、美股分开查看；金额单位亿（本币），点击表头排序',
+        tools: seg('finMkt', ['全部', 'A股', '港股', '美股'], state.finMkt, '市场'), body: '<div id="fin"></div>', demo: L.fin && L.fin.ok ? 'ifind' : 'method', src: 'iFinD（同花顺）',
+        method: '排序时港股、美股金额按当日汇率折算成美元后与 A 股比较，表内仍显示原币种。A 股为前三季度累计，港股为中报，美股为各公司最新财报期（财年起止不同，英伟达的财年比自然年早一年结束）。港股、美股按财报记账币种列示。研发占营收缺失时用研发费用 ÷ 营业收入计算。' }) +
+      card({ no: '1.2', title: '业务纯度与收入兑现', sub: 'A 股成分股中，物理AI相关分部收入占比与公司营收增速；纯度的算法写在表下',
         body: (pu.ok ? '<p class="lead-note">' + nMem + ' 只 A 股成分中，' + nOk + ' 只能从主营构成里识别出相关收入，' + nNone + ' 只的分部里没有可识别的相关业务。</p>' +
           '<div class="chart" id="purity" style="height:400px"></div><div id="pur-tbl"></div>' : '<p class="note">本次没有取到主营构成数据。</p>'),
         demo: pu.ok ? 'live' : 'method', src: '东方财富主营构成；相关分部为本看板按口径的初步认定；营收增速来自 iFinD' }) +
-      card({ no: '4.4', span: 5, title: 'IPO 情况', sub: '2026 年上市的三家', body: ipo, src: 'iFinD、新华网、21 世纪经济报道' }) +
-      card({ no: '4.5', span: 7, title: '融资、并购与 IPO', sub: '2026 年，气泡大小为金额，按美元折算', body: '<div class="chart" id="deals" style="height:300px"></div>' +
-        '<p class="note">' + (fx.usdcny ? '按 ' + esc(fx.asOf) + ' ' + esc(fx.src) + '折算：1 美元 = ' + fx.usdcny + ' 元，1 港元 = ' + (fx.HKD / fx.CNY).toFixed(4) + ' 元。' : '汇率未取到，按原币种展示。') + '大晓机器人融资只披露为“数亿美元”，没有确切金额，未画入。</p>',
-        src: '新浪财经、钛媒体、AMD 公告、iFinD；汇率来自中国外汇交易中心' }) +
-      card({ no: '4.6', span: 7, title: '全球具身智能数据集规模', sub: '亿美元', body: '<div class="chart" id="dset" style="height:330px"></div>', src: '亿欧智库，经华安证券转引，待核对原报告' }) +
-      card({ span: 5, title: '高质量数据缺口', sub: '物理AI的数据需求量远高于大语言模型', body: gapHtml, src: '华安证券、东吴证券' }) +
-      card({ span: 12, title: '订单线索', sub: '从近 7 天新闻里自动抓取，均未经公告确认', body: ledger, demo: 'live', src: '财联社电报、东方财富个股新闻' }) +
+      card({ no: '1.3', span: 5, title: 'IPO 情况', sub: '2026 年上市的三家', body: ipo, src: 'iFinD、新华网、21 世纪经济报道',
+        method: '群核科技、宇树科技的发行价与募资额来自 iFinD，首日涨幅按上市首日收盘价对发行价计算；Momenta 不在标的池，数据来自新华网和 21 世纪经济报道，首日涨幅为开盘价口径（表中标 *）。' }) +
+      card({ no: '1.4', span: 7, title: '融资、并购与 IPO', sub: '2026 年，气泡大小为金额，按美元折算', body: '<div class="chart" id="deals" style="height:300px"></div>',
+        src: '新浪财经、钛媒体、AMD 公告、iFinD；汇率来自中国外汇交易中心',
+        method: (fx.usdcny ? '按 ' + fx.asOf + ' ' + fx.src + '折算：1 美元 = ' + fx.usdcny + ' 元，1 港元 = ' + (fx.HKD / fx.CNY).toFixed(4) + ' 元。' : '汇率未取到，按原币种展示。') + '大晓机器人融资只披露为“数亿美元”，没有确切金额，未画入。' }) +
+      '<div class="kpis kpis--4">' + D.kpis.map(kpi).join('') + '</div>' +
+      card({ no: '1.5', title: '市场规模预测对比', sub: '只列原报告给出的数字，各家口径不同，并列展示', body: fc, src: '研究笔记汇总的券商研报及其转引的咨询机构',
+        method: '来源分三级：官方统计和行业协会、产业咨询机构、券商研报；研报只用于观点，数据要追溯到原始报告。各条的引用途径和核对状态：' + D.forecasts.map(r => r.scope + '——' + r.src + (r.via ? '（' + r.via + '）' : '') + '，' + r.level).join('；') + '。' }) +
+      card({ no: '1.6', span: 7, title: '全球具身智能数据集规模', sub: '亿美元', body: '<div class="chart" id="dset" style="height:330px"></div>', src: '亿欧智库，经华安证券转引，待核对原报告' }) +
+      card({ no: '1.7', span: 5, title: '高质量数据缺口', sub: '物理AI的数据需求量远高于大语言模型', body: gapHtml, src: '华安证券、东吴证券' }) +
+      card({ no: '1.8', span: 12, title: '订单线索', sub: '从近 7 天新闻里自动抓取，均未经公告确认', body: ledger, demo: 'live', src: '财联社电报、东方财富个股新闻',
+        method: '披露方式分交易所公告、中标公告、公司新闻稿、媒体报道四类，汇总统计只计前两类。目前只有从新闻里自动抓到的线索，公告类订单待人工整理。KPI 来源：' + D.kpis.map(k => k.label + '——' + k.src).join('；') + '。' }) +
       '</div>';
 
     drawFin(); if (pu.ok) { drawPurity(); drawPurTbl(); }
@@ -789,8 +810,7 @@
       { k: 'rd', t: '研发费用', num: true, sort: true, val: usd('rd'), f: r => amt(r.rd, r) },
       { k: 'rdr', t: '研发占营收', num: true, sort: true, f: r => (r.rdr == null ? '—' : '<span class="cellbar"><i style="width:' + Math.min(100, r.rdr).toFixed(0) + '%"></i></span>' + r.rdr.toFixed(1) + '%') }
     ], all, { id: 'fin', limit: state.finMore ? 0 : 15 }) +
-      (all.length > 15 ? '<div class="more-row"><button type="button" class="btn-more" data-more="finMore">' + (state.finMore ? '收起' : '显示全部 ' + all.length + ' 家') + '</button></div>' : '') +
-      '<p class="note">排序时港股、美股金额按当日汇率折算后与 A 股比较，表内仍显示原币种。A 股为前三季度累计，港股为中报，美股为各公司最新财报期（财年起止不同，英伟达的财年比自然年早一年结束）。港股、美股按财报记账币种列示，未换算。</p>';
+      (all.length > 15 ? '<div class="more-row"><button type="button" class="btn-more" data-more="finMore">' + (state.finMore ? '收起' : '显示全部 ' + all.length + ' 家') + '</button></div>' : '');
   }
   function drawPurity() {
     const pts = L.purity.rows.filter(r => r.status === 'ok');
@@ -824,21 +844,73 @@
       { k: 'note', t: '说明', cls: 'muted' }
     ], list) +
       (all.length > main.length ? '<div class="more-row"><button type="button" class="btn-more" data-more="purMore">' + (state.purMore ? '只看已识别的' : '显示全部 ' + all.length + ' 只（含分部中没有相关业务的 ' + (all.length - main.length) + ' 只）') + '</button></div>' : '') +
-      '<p class="note">口径：' + esc(L.purity.rule) + ' 档位按相关收入占比划分：5 档 ≥50%，4 档 20%–50%，3 档 5%–20%，2 档低于 5%，1 档分部中没有相关业务，0 档已公告澄清。分部取最新报告期的产品分类，没有产品分类时用行业分类。营收同比为公司整体口径（iFinD 最新报告期），不是相关业务的增速：分部名称每期变动较大，无法稳定对比。港股、美股没有免费的分部数据，暂未纳入。</p>';
+      '<p class="note">口径：' + esc(L.purity.rule) + ' 档位按相关收入占比划分：5 档 ≥50%，4 档 20%–50%，3 档 5%–20%，2 档低于 5%，1 档分部中没有相关业务，0 档已公告澄清。分部取最新报告期的产品分类，没有产品分类时用行业分类。营收同比为公司整体口径（最新报告期），不是相关业务的增速：分部名称每期变动较大，无法稳定对比。港股、美股暂未纳入。</p>';
   }
   on.finMkt = () => { state.finMore = false; drawFin(); };
   redraw.fin = drawFin;
 
+  /* ───────────── 方法与来源（仅内网） ─────────────
+   * 会议要求前端不展示计算依据、来源和超链接，相关内容集中到这一页，供内部查询和回溯 */
+  const ORDER = ['overview', 'capital', 'market', 'chain', 'tech'];
+  const NAMES = { overview: '总览', capital: '基本面与资本化', market: '事件与市场', chain: '企业与产业链', tech: '技术演进', method: '方法与来源' };
+  function renderMethod(el) {
+    ORDER.forEach(n => { if (!done[n]) { curPage = n; pages[n]($('.page[data-page="' + n + '"]')); done[n] = true; } });
+    curPage = 'method';
+    const status = '<p class="lead-note">数据更新于 ' + esc(L.generatedAt || '—') + '，行情截至 ' + esc(L.asOf || '—') + (L.val.asOf ? '，iFinD 取数 ' + esc(L.val.asOf) : '') + '。</p>' +
+      (L.issues && L.issues.length ? '<ul class="rules">' + L.issues.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '<p class="note">本次更新没有取数失败的项目。</p>');
+    const srcTbl = ORDER.map(n => '<div class="block"><div class="block-h">' + NAMES[n] + '</div>' + table([
+      { k: 'no', t: '编号', cls: 'tnum nowrap muted' }, { k: 'title', t: '卡片', cls: 'strong nowrap' }, { k: 'nature', t: '数据性质', cls: 'nowrap' },
+      { k: 'src', t: '来源' }, { k: 'method', t: '计算方法与说明', cls: 'muted' }
+    ], (REG[n] || []).filter(r => !r.heat)) + '</div>').join('');
+    const heat = table([
+      { k: 'k', t: '指标', cls: 'strong nowrap' }, { k: 'def', t: '统计口径' }, { k: 'src', t: '数据源' }, { k: 'status', t: '接入状态' }
+    ], D.heatDefs) + '<p class="note">关键词：' + esc(D.keywords) + '。修改关键词会让前后数据不可比，每次变更都留记录。</p>';
+    const scr = (L.screen && L.screen.all) || [];
+    const mcell = (r, m) => { const x = r.m[m]; return x ? x.mz + ' / ' + x.br + '% / ' + (x.mv == null ? '—' : x.mv) + ' <span class="muted">（' + x.hits + ' 项）</span>' : '<span class="muted">—</span>'; };
+    const screenTbl = '<ul class="rules"><li>按各市场物理AI指数成分在事件日的表现，从三个维度判断事件有没有引起市场反应：显著性（当日超额收益除以事件前 60 个交易日超额收益的标准差，取绝对值后平均，≥1.0 达标，无事件时约 0.8）；广度（|z| ≥ 2 的成分占比，≥20% 达标，无事件时约 5%）；成交（当日成交量 / 前 20 日均量的中位数，≥1.3 达标）。</li>' +
+      '<li>任一相关市场有两项达标即保留：海外事件看美股、港股、A 股三个市场，国内事件只看 A 股和港股。另可人工强制保留或剔除（写明理由）；事件后还没有交易日的暂时保留。</li>' +
+      '<li>注意：只保留有反应的事件，会让汇总表里的平均超额偏大，解读时以方向和国内外对比为主。</li></ul>' +
+      table([
+        { k: 'd', t: '日期', cls: 'tnum nowrap muted' }, { k: 'name', t: '事件', cls: 'strong' }, { k: 'origin', t: '来源', cls: 'nowrap' }, { k: 'type', t: '类型', cls: 'nowrap' },
+        { k: 'a', t: 'A 股（|z| / 广度 / 量比）', cls: 'nowrap', f: r => mcell(r, 'A股') }, { k: 'h', t: '港股', cls: 'nowrap', f: r => mcell(r, '港股') }, { k: 'u', t: '美股', cls: 'nowrap', f: r => mcell(r, '美股') },
+        { k: 'keep', t: '结果', f: r => '<span class="rev ' + (r.keep ? 'rev--yes' : 'rev--no') + '">' + (r.keep ? '保留' : '剔除') + '</span> <span class="muted">' + esc(r.why) + '</span>' }
+      ], scr);
+    const evSrc = '<p class="note">保留事件的出处：' + L.events.map(e => esc(e.name) + '（' + esc(e.src) + '）').join('；') + '。</p>';
+    const poolTbl = table([
+      { k: 'n', t: '标的', cls: 'strong nowrap' }, { k: 'm', t: '市场', cls: 'nowrap' },
+      { k: 'themes', t: '所属指数', cls: 'nowrap', f: r => esc(r.themes.join('、') || '对照组') },
+      { k: 'cats', t: '研报分类', f: r => esc(r.control ? r.note : r.cats.join('；')) },
+      { k: 'reps', t: '研报', f: r => r.reps.length ? '<div class="chips">' + r.reps.map(repChip).join('') + '</div>' : '<span class="muted">—</span>' }
+    ], L.pool.slice().sort((a, b) => b.reps.length - a.reps.length)) +
+      '<p class="note">入选规则：' + esc(L.rule) + '。研报：' + Object.keys(L.reports).map(k => { const r = L.reports[k]; return esc(r.org + '《' + r.title + '》' + r.d); }).join('；') + '。</p>';
+    const newsTbl = table([
+      { k: 't', t: '时间', cls: 'tnum nowrap muted' }, { k: 'title', t: '标题', f: r => (r.url ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title) + '</a>' : esc(r.title)) },
+      { k: 'src', t: '来源', cls: 'nowrap' }, { k: 'region', t: '地区', cls: 'nowrap' }, { k: 'tag', t: '类别', cls: 'nowrap' },
+      { k: 'kw', t: '入选理由', f: r => esc((r.kw ? '命中关键词“' + r.kw + '”' : '关键词规则') + (r.tk && r.tk.length ? '；关联标的 ' + r.tk.join('、') : '')) }
+    ], L.news) + '<p class="note">海外舆情高分帖子：' + (L.hn.top || []).map(t => '<a href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(t.title) + '</a>').join('；') + '</p>';
+    const valTbl = table([{ k: 'c', t: '情形', cls: 'strong' }, { k: 'm', t: '采用的倍数' }, { k: 'src', t: '数据源' }], D.valDefs);
+    el.innerHTML = pageHead('', '方法与来源', '计算方法、数据来源与入选记录', '仅在内网显示，不在对外页面展示；供内部查询和回溯。') +
+      '<div class="grid">' +
+      card({ title: '数据更新状态', body: status }) +
+      card({ title: '各卡片的来源与计算方法', sub: '按页面顺序', body: srcTbl }) +
+      card({ title: '事件筛选', sub: '多维度判断事件是否对股价有实际影响；未通过的不进入事件矩阵和汇总', body: screenTbl + evSrc }) +
+      card({ title: '标的入选依据', sub: '每只标的对应的研报分类和出处', body: poolTbl }) +
+      card({ title: '新闻入选记录', sub: '近 7 天全部入选新闻，含原文链接', body: newsTbl }) +
+      card({ title: '估值口径', body: valTbl }) +
+      card({ title: '事件热度口径与接入状态', body: heat }) +
+      '</div>';
+  }
+
   /* ───────────── 路由与事件 ───────────── */
-  const pages = { overview: renderOverview, tech: renderTech, chain: renderChain, market: renderMarket, capital: renderCapital };
+  const pages = { overview: renderOverview, tech: renderTech, chain: renderChain, market: renderMarket, capital: renderCapital, method: renderMethod };
   const done = {};
   function show(name) {
-    if (!pages[name]) name = 'overview';
+    if (!pages[name] || (name === 'method' && !INTERNAL)) name = 'overview';
     $$('.page').forEach(p => { p.hidden = p.dataset.page !== name; });
     $$('.tab').forEach(t => { if (t.dataset.tab === name) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
-    if (!done[name]) { pages[name]($('.page[data-page="' + name + '"]')); done[name] = true; }
+    if (!done[name]) { curPage = name; pages[name]($('.page[data-page="' + name + '"]')); done[name] = true; }
     else Object.keys(charts).forEach(k => charts[k].resize());
-    document.title = ({ overview: '总览', tech: '技术演进', chain: '企业与产业链', market: '事件与市场', capital: '基本面与资本化' }[name]) + ' · 物理AI行业看板';
+    document.title = NAMES[name] + ' · 物理AI行业看板';
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));
@@ -892,6 +964,7 @@
   });
 
   $('#asof').textContent = L.asOf || D.asOf;
-  const gen = $('#gen'); if (gen && L.generatedAt) gen.textContent = '数据更新于 ' + L.generatedAt + '。' + (L.issues && L.issues.length ? '本次有 ' + L.issues.length + ' 项未取到：' + L.issues.join('；') + '。' : '');
+  const gen = $('#gen'); if (gen && L.generatedAt) gen.textContent = '数据更新于 ' + L.generatedAt + '。';
+  const ml = $('#method-link'); if (ml) ml.hidden = !INTERNAL;
   show(location.hash.slice(1) || 'overview');
 })();

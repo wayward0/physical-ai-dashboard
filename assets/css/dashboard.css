@@ -360,8 +360,7 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .cal-d small { color: var(--ink-3); }
 .hn li { padding: 7px 0; border-bottom: 1px solid var(--line); display: grid; gap: 1px; font-size: 13.5px; }
 .hn li:last-child { border-bottom: 0; }
-.hn a { color: var(--ink); font-weight: 500; }
-.hn a:hover { color: var(--blue); }
+.hn b { color: var(--ink); font-weight: 500; }
 .hn span { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 /* 标的选择 */
@@ -418,3 +417,4 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
   main { padding-top: var(--s-4); }
   .card { break-inside: avoid; }
 }
+#method-link { margin-left: 12px; color: var(--ink-3); }
