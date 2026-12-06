@@ -241,7 +241,7 @@
 
   /* 4.3 分形态硬指标：每个数字附出处；只收打开核对过的来源。mode：max 画“截至当时最好”，min 画“截至当时最低”，bar 画柱状 */
   D.formMetrics = [
-    { id: 'fm-hum-price', form: '人形本体', title: '人民币起售价', unit: '万元', mode: 'min',
+    { id: 'fm-hum-price', form: '人形本体', title: '本体人民币起售价', unit: '万元', mode: 'min',
       pts: [
         { n: '宇树 G1', d: '2024-05', v: 9.9, src: '路透', url: 'https://www.aol.com/chinas-unitree-prices-humanoid-robot-094805849.html' },
         { n: '优必选 天工行者', d: '2025-03', v: 29.9, src: '南方都市报', url: 'https://m.mp.oeeee.com/a/BAAFRD0000202503131059251.html' },
@@ -250,7 +250,7 @@
         { n: '宇树 R1 降价', d: '2026-06', v: 2.99, src: '新浪财经', url: 'https://finance.sina.cn/stock/jdts/2026-06-24/detail-iniepkru2973446.d.html' },
         { n: '优必选 U1 Lite', d: '2026-06', v: 11.98, src: '21世纪经济报道', url: 'https://wap.stockstar.com/detail/IG2026070100016465' }
       ],
-      note: '只画人民币标价。海外：1X NEO 预订价 2 万美元（2025.10，Fortune）；特斯拉 Optimus 只有目标价，量产后 2 万美元以下（马斯克表态，未发售）。' },
+      note: '只画人民币标价。海外：1X NEO 预订价 2 万美元（Fortune）；特斯拉 Optimus 只有目标价。销量：宇树 2025 年卖出 5215 台（招股书）；全球 2025 年出货 Omdia 统计约 1.3 万台、IDC 约 1.8 万台。' },
     { id: 'fm-hum-ship', form: '人形本体', title: '宇树人形机器人年销量', unit: '台', mode: 'bar',
       pts: [
         { n: '2023', d: '2023', v: 5, src: '钛媒体（招股书解读）', url: 'https://www.tmtpost.com/8108156.html' },
@@ -258,7 +258,7 @@
         { n: '2025', d: '2025', v: 5215, src: '钛媒体（招股书解读）', url: 'https://www.tmtpost.com/8108156.html' }
       ],
       note: '全行业 2025 年出货量各家口径不一：Omdia 约 1.3 万台（证券时报），IDC 约 1.8 万台（经济观察网）；TrendForce 预计 2026 年超过 5 万台。优必选 2025 年全尺寸人形销量 1079 台（年报）；智元累计下线 2026 年 3 月达 1 万台（官网）。' },
-    { id: 'fm-vla', form: '机器人基础模型（VLA）', title: 'LIBERO 平均成功率', unit: '%', mode: 'max',
+    { id: 'fm-vla', form: '机器人基础模型（VLA）', title: 'VLA 的 LIBERO 平均成功率', unit: '%', mode: 'max',
       pts: [
         { n: 'OpenVLA', d: '2024-06', v: 76.5, src: 'OpenVLA-OFT 论文', url: 'https://arxiv.org/html/2502.19645' },
         { n: 'π0', d: '2024-10', v: 94.2, src: 'OpenVLA-OFT 论文（第三方复测）', url: 'https://arxiv.org/html/2502.19645' },
