@@ -106,6 +106,7 @@ def norm(df: pd.DataFrame) -> pd.DataFrame:
 
 def cached(key: str, fetchers, max_age_h: float = 20) -> pd.DataFrame | None:
     f = CACHE / f"{key}.csv"
+    max_age_h = float(os.environ.get("PAI_PX_MAX_AGE_H", max_age_h))   # 每日任务设为 2 小时：早上取美股收盘、下午取 A 股和港股收盘
     if f.exists() and not REFRESH and time.time() - f.stat().st_mtime < max_age_h * 3600:
         return pd.read_csv(f, dtype={"date": str})
     err = ""
@@ -938,6 +939,9 @@ def limit_stats(pool: list[dict], px: dict, days: int = 60) -> dict:
         touch = (d["high"] / prev - 1) >= lim
         down = (d["close"] / prev - 1) <= -lim
         streak = up.astype(int).groupby((~up).cumsum()).cumsum()
+        seasoned = pd.Series(range(len(d)), index=d.index) >= 5   # 上市前 5 个交易日不设涨跌幅限制，不计入
+        up, touch, down = up & seasoned, touch & seasoned, down & seasoned
+        streak = up.astype(int).groupby((~up).cumsum()).cumsum()
         rows[p["id"]] = pd.DataFrame({"up": up, "broke": touch & ~up, "down": down, "streak": streak, "ok": prev.notna()})
     if not rows:
         return {"ok": False}
@@ -961,6 +965,133 @@ def limit_stats(pool: list[dict], px: dict, days: int = 60) -> dict:
                           "broke": bool(df_.at[last, "broke"]), "tier": p.get("tier"), "chg": r1((px[sid]["close"].iloc[-1] / px[sid]["close"].iloc[-2] - 1) * 100, 2)})
     today.sort(key=lambda r: (-r["board"], r["broke"]))
     return {"ok": True, "asOf": last, "series": series, "today": today, "n": len(rows)}
+
+
+MOOD_LABELS = [(20, "冰点"), (40, "偏冷"), (60, "中性"), (80, "偏热"), (101, "高潮")]
+MOOD_RULE = ("情绪分 = 下列指标在近 60 个交易日中的分位（0–100）的平均：上涨家数占比、涨停家数、封板率、赚钱效应（昨日涨停股今日涨跌幅中位数）、"
+             "晋级率（昨日涨停股今日继续涨停的比例）。当天没有样本的指标（如昨天无人涨停）不参与平均。"
+             "低于 20 为冰点，20–40 偏冷，40–60 中性，60–80 偏热，80 以上高潮。只反映物理AI候选池 A 股相对自身近期的冷热，不代表全市场。")
+
+
+def market_mood(pool: list[dict], px: dict, board: list[dict], show: int = 20, win: int = 60) -> dict:
+    """首页“今日盘面”：物理AI候选池 A 股（不含对照组）的涨跌面、涨跌停、封板率、连板、赚钱效应、晋级率、情绪分和板块强弱。
+    全部由前复权日线推算，口径同 limit_stats。"""
+    chg, up, touch, down, streak = {}, {}, {}, {}, {}
+    meta = {}
+    for p in pool:
+        df = px.get(p["id"])
+        if p["m"] != "A股" or p["control"] or df is None or len(df) < 10 or not {"high", "close"} <= set(df.columns):
+            continue
+        d = df.set_index("date")
+        prev = d["close"].shift(1)
+        r = d["close"] / prev - 1
+        lim = limit_pct(p["c"]) - 0.002
+        ok = pd.Series(range(len(d)), index=d.index) >= 5
+        u = (r >= lim) & ok
+        chg[p["id"]], up[p["id"]] = r, u
+        touch[p["id"]] = ((d["high"] / prev - 1) >= lim) & ok
+        down[p["id"]] = (r <= -lim) & ok
+        streak[p["id"]] = u.astype(int).groupby((~u).cumsum()).cumsum()
+        meta[p["id"]] = p
+    if len(chg) < 10:
+        return {"ok": False}
+    C = pd.DataFrame(chg).sort_index()
+    U = pd.DataFrame(up).reindex(C.index).fillna(False).astype(bool)
+    T = pd.DataFrame(touch).reindex(C.index).fillna(False).astype(bool)
+    D = pd.DataFrame(down).reindex(C.index).fillna(False).astype(bool)
+    S = pd.DataFrame(streak).reindex(C.index).fillna(0).astype(int)
+    dates = C.index.tolist()
+
+    def day(i: int) -> dict:
+        dte, c = dates[i], C.iloc[i]
+        live = c.notna()
+        n = int(live.sum())
+        zt, zb, dt_ = int(U.iloc[i].sum()), int((T.iloc[i] & ~U.iloc[i]).sum()), int(D.iloc[i].sum())
+        o = {"d": dte, "n": n, "adv": int((c > 0).sum()), "dec": int((c < 0).sum()), "flat": int((c == 0).sum()),
+             "avg": r1(float(c[live].mean()) * 100, 2) if n else None,
+             "zt": zt, "zb": zb, "dt": dt_, "seal": r1(zt / (zt + zb) * 100, 0) if zt + zb else None,
+             "height": int(S.iloc[i].max()), "ge2": int((S.iloc[i] >= 2).sum())}
+        o["upRatio"] = r1(o["adv"] / n * 100, 1) if n else None
+        if i > 0:
+            yz = U.iloc[i - 1] & live
+            m = int(yz.sum())
+            if m:
+                rr = c[yz] * 100
+                o["me"] = {"n": m, "med": r1(float(rr.median()), 2), "avg": r1(float(rr.mean()), 2),
+                           "red": r1(float((rr > 0).mean()) * 100, 0), "again": int((U.iloc[i] & yz).sum())}
+                pr = {}
+                ys = S.iloc[i - 1]
+                for k, sel in (("1进2", ys == 1), ("2进3", ys == 2), ("3板以上", ys >= 3)):
+                    sel = sel & yz
+                    pr[k] = [int((U.iloc[i] & sel).sum()), int(sel.sum())]
+                o["promo"] = pr
+                o["promoAll"] = r1(o["me"]["again"] / m * 100, 0)
+        return o
+
+    lo = max(1, len(dates) - (show + win))
+    hist = [day(i) for i in range(lo, len(dates))]
+
+    def pctl(vals: list, v) -> float | None:
+        xs = [x for x in vals if x is not None]
+        if v is None or len(xs) < 20:
+            return None
+        return (sum(x < v for x in xs) + 0.5 * sum(x == v for x in xs)) / len(xs) * 100
+
+    PARTS = [("upRatio", "上涨家数占比", lambda o: o.get("upRatio")), ("zt", "涨停家数", lambda o: o.get("zt")),
+             ("seal", "封板率", lambda o: o.get("seal")), ("me", "赚钱效应", lambda o: (o.get("me") or {}).get("med")),
+             ("promo", "晋级率", lambda o: o.get("promoAll"))]
+    for j, o in enumerate(hist):
+        w = hist[max(0, j - win + 1): j + 1]
+        parts = []
+        for k, label, f in PARTS:
+            q = pctl([f(x) for x in w], f(o))
+            parts.append({"k": k, "t": label, "v": f(o), "p": r1(q, 0)})
+        ps = [x["p"] for x in parts if x["p"] is not None]
+        o["score"] = r1(sum(ps) / len(ps), 0) if ps else None
+        o["label"] = next(lb for th, lb in MOOD_LABELS if o["score"] is None or o["score"] < th) if o["score"] is not None else None
+        o["parts"] = parts
+    series = hist[-show:]
+    today, yday = series[-1], series[-2] if len(series) > 1 else {}
+    i = len(dates) - 1
+
+    # 连板天梯：今天每个高度的涨停股；每层附“昨天下面一层几只接上了”
+    ladder = {}
+    for sid in U.columns[U.iloc[i]]:
+        h = int(S.iloc[i][sid])
+        p = meta[sid]
+        ladder.setdefault(h, []).append({"n": p["n"], "c": p["c"], "tier": p.get("tier"), "l": p.get("l")})
+    lad = []
+    for h in sorted(ladder, reverse=True):
+        prev_n = int(((S.iloc[i - 1] == h - 1) & U.iloc[i - 1]).sum()) if h > 1 else None   # 昨天 h-1 板的家数
+        lad.append({"h": h, "names": ladder[h], "from": prev_n})
+    broke = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "chg": r1(float(C.iloc[i][s]) * 100, 2)}
+             for s in U.columns[T.iloc[i] & ~U.iloc[i]]]
+    dts = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier")} for s in U.columns[D.iloc[i]]]
+
+    # 板块强弱：产业链六个环节当日等权涨跌、上涨占比、涨停数、近 5 日涨跌
+    c5 = (1 + C.iloc[-5:].fillna(0)).prod() - 1
+    layers = []
+    for lname in ["算力", "数据", "仿真", "传感器", "本体", "应用"]:
+        ids = [s for s in C.columns if meta[s].get("l") == lname and pd.notna(C.iloc[i][s])]
+        if not ids:
+            continue
+        cc = C.iloc[i][ids]
+        best = cc.idxmax()
+        layers.append({"l": lname, "n": len(ids), "avg": r1(float(cc.mean()) * 100, 2), "up": r1(float((cc > 0).mean()) * 100, 0),
+                       "zt": int(U.iloc[i][ids].sum()), "d5": r1(float(c5[ids].mean()) * 100, 2),
+                       "lead": {"n": meta[best]["n"], "chg": r1(float(cc[best]) * 100, 2)}})
+    layers.sort(key=lambda x: -(x["avg"] or -99))
+    themes = []
+    for b in board:
+        if b.get("market") == "A股" and b.get("series"):
+            sr = [v for v in b["series"] if v is not None]
+            themes.append({"t": b["theme"], "day": b.get("day"), "d5": r1((sr[-1] / sr[-6] - 1) * 100, 2) if len(sr) > 5 else None})
+    tiers = [meta[s].get("tier") for s in C.columns]
+    return {"ok": True, "asOf": today["d"], "n": today["n"], "nCore": tiers.count("core"), "nWatch": tiers.count("watch"),
+            "today": today, "yday": {k: yday.get(k) for k in ("zt", "zb", "dt", "seal", "height", "upRatio", "score", "label", "promoAll")},
+            "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg")} | {"me": (o.get("me") or {}).get("med")} for o in series],
+            "seal20": r1(sum(o["seal"] for o in series if o.get("seal") is not None) / max(1, sum(o.get("seal") is not None for o in series)), 0),
+            "ladder": lad, "broke": broke, "down": dts, "layers": layers, "themes": themes, "rule": MOOD_RULE}
 
 
 # ───────────────────────── 主流程 ─────────────────────────
@@ -1185,6 +1316,7 @@ def main() -> None:
 
     # 打板统计
     limits = limit_stats(pool, px)
+    mood = market_mood(pool, px, board)
 
     # 4. 近一月涨跌排行
     rankings = {}
@@ -1262,6 +1394,7 @@ def main() -> None:
         "screen": {"dropped": dropped, "all": screen},
         "rankings": rankings,
         "limits": limits,
+        "tape": mood,   # 首页“今日盘面”（"mood" 已被舆情占用）
         "calendar": cal,
         "news": news,
         "cn": cn,

@@ -358,8 +358,13 @@
     const board = '<div class="bd-scroll"><div class="board"><div class="bd-h"></div>' + markets.map(m => '<div class="bd-h">' + m + '</div>').join('') +
       themes.map(t => '<div class="bd-t">' + t + '</div>' + markets.map(m => boardCell(L.board.find(b => b.theme === t && b.market === m))).join('')).join('') + '</div></div>';
 
-    el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '自选标的、最新新闻、接下来的催化、国内外舆情，以及三个主题在四个市场的指数。') +
+    el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '物理AI板块今日盘面、自选标的、最新新闻、接下来的催化、国内外舆情，以及三个主题在四个市场的指数。') +
       '<div class="grid">' +
+      (L.tape && L.tape.ok ? card({ title: '今日盘面', id: 'mood-card',
+        sub: '物理AI候选池 A 股 ' + L.tape.n + ' 只（核心 ' + L.tape.nCore + '、观察池 ' + L.tape.nWatch + '）· ' + L.tape.asOf + ' 收盘',
+        tools: moodBadge(L.tape.today), body: '<div id="mood"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）',
+        method: '范围：物理AI候选池中的 A 股，不含对照组。涨停、炸板、跌停按前复权日线的涨跌幅推算（与涨停价相差 0.2 个百分点以内算触及），主板 10%、创业板和科创板 20%、北交所 30%，上市前 5 个交易日不计；不是交易所逐笔数据，尾盘封板、盘中多次开板等细节看不出。' +
+          '封板率 = 涨停 ÷（涨停 + 炸板）。赚钱效应 = 昨日涨停股今天的涨跌幅（中位数、均值、翻红率即收红的比例）。晋级率 = 昨天 N 板的股票今天继续涨停的比例。板块强弱按产业链六个环节等权平均。' + L.tape.rule }) : '') +
       card({ title: '自选与标注', sub: '自选标的的表现和分析师标注；自选保存在本机浏览器', body: '<div id="watch"></div>' }) +
       card({ span: 8, title: '行业新闻', sub: '近 7 天',
         tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
@@ -376,7 +381,62 @@
         src: '中证指数公司（官方主题指数成分）、券商研报（点名公司）、新浪财经（行情）、iFinD（市值与估值）、东方财富（主营构成）',
         method: '编制规则：' + L.rule + '。全球指数为已编制的分市场指数（至少两个）按日收益等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
       '</div>';
+    if (L.tape && L.tape.ok) drawMood();
     drawIndex(); drawWatch(); drawNews(); drawCal(); drawCn(); drawHn();
+  }
+  const MOOD_C = { 冰点: '#2a62b8', 偏冷: '#6b8fc9', 中性: '#6b7488', 偏热: '#d98600', 高潮: '#c5302b' };
+  function moodBadge(t) {
+    if (!t || t.score == null) return '';
+    const parts = t.parts.map(x => x.t + ' ' + (x.p == null ? '无样本' : x.p)).join('；');
+    return '<div class="mood-badge" style="--mc:' + MOOD_C[t.label] + '" title="情绪分构成（近 60 日分位）：' + esc(parts) + '"><span class="mood-l">' + esc(t.label) + '</span><span class="mood-s">情绪分 ' + t.score + '</span></div>';
+  }
+  function drawMood() {
+    const m = L.tape, t = m.today, y = m.yday, s = m.series;
+    const sg = v => (v == null ? '—' : '<span class="' + dir(v) + '">' + pct(v, 2) + '</span>');
+    const dlt = (a, b, unit) => (a == null || b == null ? '' : ' <span class="muted">较前日 ' + (a - b > 0 ? '+' : '') + (Math.round((a - b) * 10) / 10) + (unit || '') + '</span>');
+    const tile = (l, v, sub) => '<div class="mood-t"><div class="stat-l">' + l + '</div><div class="stat-v">' + v + '</div><div class="stat-l">' + sub + '</div></div>';
+    const me = t.me, pr = t.promo;
+    const tiles = '<div class="mood-tiles">' +
+      tile('涨跌面', '<span class="up">' + t.adv + '</span> / <span class="down">' + t.dec + '</span>', '上涨占比 ' + (t.upRatio == null ? '—' : t.upRatio + '%') + dlt(t.upRatio, y.upRatio, ' 点') + '<br>等权平均 ' + sg(t.avg)) +
+      tile('涨停 / 跌停', '<span class="up">' + t.zt + '</span> / <span class="down">' + t.dt + '</span>', '炸板 ' + t.zb + ' 家<br>前日 ' + (y.zt == null ? '—' : y.zt + ' / ' + y.dt)) +
+      tile('封板率', t.seal == null ? '—' : t.seal + '%', '近 20 日平均 ' + (m.seal20 == null ? '—' : m.seal20 + '%') + '<br>' + (t.zt + t.zb ? '触及涨停 ' + (t.zt + t.zb) + ' 家' : '今天无人触及涨停')) +
+      tile('连板高度', t.height ? t.height + ' 板' : '—', (m.ladder.length && m.ladder[0].h > 1 ? esc(m.ladder[0].names.slice(0, 3).map(x => x.n).join('、')) + (m.ladder[0].names.length > 3 ? ' 等 ' + m.ladder[0].names.length + ' 只' : '') : '今天没有连板股') + '<br>2 板以上 ' + t.ge2 + ' 只') +
+      tile('赚钱效应', me ? sg(me.med) : '—', me ? '昨日涨停 ' + me.n + ' 只的今日中位数<br>均值 ' + sg(me.avg) + ' · 翻红率 ' + me.red + '%' : '昨天没有涨停股<br>无样本') +
+      tile('晋级率', t.promoAll == null ? '—' : t.promoAll + '%', pr ? Object.keys(pr).filter(k => pr[k][1]).map(k => k + ' ' + pr[k][0] + '/' + pr[k][1]).join(' · ') + '<br>昨日涨停 ' + me.n + ' 只，今日再涨停 ' + me.again + ' 只' : '昨天没有涨停股<br>无样本') +
+      '</div>';
+    const parts = '<p class="mood-parts">今日情绪分 <b>' + (t.score == null ? '—' : t.score) + '</b>（' + esc(t.label || '—') + (y.score != null ? '，前日 ' + y.score + ' ' + esc(y.label) : '') + '）= 平均（' +
+      t.parts.map(x => esc(x.t) + ' ' + (x.p == null ? '<span class="muted">无样本</span>' : '<b>' + x.p + '</b>')).join(' · ') + '）；各项为近 60 个交易日中的分位</p>';
+    const chip = x => '<span class="mood-chip' + (x.tier === 'core' ? ' is-core' : '') + '" title="' + (x.tier === 'core' ? '核心指数成分' : '观察池') + '">' + esc(x.n) + '</span>';
+    const ladder = (m.ladder.length ? m.ladder.map(r => '<div class="mood-lad"><div class="mood-h"><b>' + (r.h > 1 ? r.h + ' 板' : '首板') + '</b><span class="muted">' + r.names.length + ' 只' + (r.from != null ? ' · ' + (r.h - 1) + '进' + r.h + ' ' + r.names.length + '/' + r.from : '') + '</span></div><div>' + r.names.map(chip).join('') + '</div></div>').join('')
+        : '<p class="note">今天候选池里没有涨停股。</p>') +
+      (m.broke.length ? '<div class="mood-lad"><div class="mood-h"><b>炸板</b><span class="muted">' + m.broke.length + ' 只</span></div><div>' + m.broke.map(chip).join('') + '</div></div>' : '') +
+      (m.down.length ? '<div class="mood-lad"><div class="mood-h"><b class="down">跌停</b><span class="muted">' + m.down.length + ' 只</span></div><div>' + m.down.map(chip).join('') + '</div></div>' : '') +
+      '<p class="mood-key"><span class="mood-chip is-core">核心</span><span class="mood-chip">观察池</span></p>';
+    const maxAbs = Math.max.apply(null, m.layers.map(r => Math.abs(r.avg || 0)).concat([1]));
+    const layers = '<div class="mood-themes">' + m.themes.map(x => '<span>A股' + esc(x.t) + '指数 ' + sg(x.day) + '</span>').join('') + '</div>' +
+      table([
+        { k: 'l', t: '环节', cls: 'strong nowrap', f: r => esc(r.l) + ' <span class="muted">' + r.n + '</span>' },
+        { k: 'avg', t: '今日', num: true, f: r => '<span class="mood-bar ' + (r.avg >= 0 ? 'is-up' : 'is-down') + '"><i style="width:' + Math.round(Math.abs(r.avg) / maxAbs * 100) + '%"></i></span>' + sg(r.avg) },
+        { k: 'up', t: '上涨占比', num: true, f: r => r.up + '%' },
+        { k: 'zt', t: '涨停', num: true },
+        { k: 'd5', t: '近 5 日', num: true, f: r => sg(r.d5) },
+        { k: 'lead', t: '领涨', cls: 'nowrap', f: r => esc(r.lead.n) + ' <span class="' + dir(r.lead.chg) + '">' + pct(r.lead.chg, 1) + '</span>' }
+      ], m.layers);
+    $('#mood').innerHTML = tiles +
+      '<div class="mood-grid">' +
+      '<div><div class="block-h">情绪走势（近 20 个交易日）</div><div class="chart" id="mood-chart" style="height:230px"></div>' + parts + '</div>' +
+      '<div><div class="block-h">连板天梯</div>' + ladder + '</div>' +
+      '<div><div class="block-h">板块强弱（产业链环节，等权）</div>' + layers + '</div>' +
+      '</div>';
+    mk('mood-chart', {
+      grid: { left: 30, right: 34, top: 34, bottom: 24 }, legend: legend({ data: ['涨停', '炸板', '跌停', '情绪分'] }), tooltip: axisTip(),
+      xAxis: catAxis(s.map(x => x.d.slice(5)), { axisLabel: Object.assign({ interval: 4 }, TXT) }),
+      yAxis: [valAxis({ minInterval: 1, splitNumber: 3 }), valAxis({ min: 0, max: 100, interval: 50, splitLine: { show: false }, position: 'right' })],
+      series: [barSeries('涨停', s.map(x => x.zt), C.up, { stack: 'a', barMaxWidth: 12 }), barSeries('炸板', s.map(x => x.zb), '#ef9f99', { stack: 'a', barMaxWidth: 12 }),
+        barSeries('跌停', s.map(x => -x.dt), C.down, { stack: 'b', barMaxWidth: 12, itemStyle: { color: C.down, borderRadius: [0, 0, 4, 4] }, tooltip: { valueFormatter: v => Math.abs(v) } }),
+        lineSeries('情绪分', s.map(x => x.score), C.ink, { yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.5, color: C.ink },
+          markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', color: C.axis, width: 1 }, data: [{ yAxis: 20 }, { yAxis: 80 }] } })]
+    });
   }
   function drawNews() {
     const list = L.news.filter(n => (state.newsRegion === '全部' || n.region === state.newsRegion) && (state.newsTag === '全部' || n.tag === state.newsTag));
