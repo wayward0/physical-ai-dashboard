@@ -1070,11 +1070,12 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
     i = len(dates) - 1
 
     # 连板天梯：今天每个高度的涨停股；每层附“昨天下面一层几只接上了”
+    Z5 = U.iloc[max(0, i - 4): i + 1].sum()   # 近 5 个交易日（含今天）的涨停次数
     ladder = {}
     for sid in U.columns[U.iloc[i]]:
         h = int(S.iloc[i][sid])
         p = meta[sid]
-        ladder.setdefault(h, []).append({"n": p["n"], "c": p["c"], "tier": p.get("tier"), "l": p.get("l")})
+        ladder.setdefault(h, []).append({"n": p["n"], "c": p["c"], "tier": p.get("tier"), "l": p.get("l"), "z5": int(Z5[sid])})
     lad = []
     for h in sorted(ladder, reverse=True):
         prev_n = int(((S.iloc[i - 1] == h - 1) & U.iloc[i - 1]).sum()) if h > 1 else None   # 昨天 h-1 板的家数
@@ -1082,6 +1083,10 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
     broke = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "chg": r1(float(C.iloc[i][s]) * 100, 2)}
              for s in U.columns[T.iloc[i] & ~U.iloc[i]]]
     dts = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier")} for s in U.columns[D.iloc[i]]]
+    # 趋势股：近 5 日涨停 ≥2 次、今天没有涨停
+    trend = sorted([{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "z5": int(Z5[s]),
+                     "chg": r1(float(C.iloc[i][s]) * 100, 2) if pd.notna(C.iloc[i][s]) else None}
+                    for s in U.columns[(Z5 >= 2) & ~U.iloc[i]]], key=lambda x: (-x["z5"], -(x["chg"] or -99)))
 
     # 板块强弱：产业链六个环节当日等权涨跌、上涨占比、涨停数、近 5 日涨跌
     c5 = (1 + C.iloc[-5:].fillna(0)).prod() - 1
@@ -1092,7 +1097,10 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             continue
         cc = C.iloc[i][ids]
         best = cc.idxmax()
+        la = A[[x for x in ids if x in A]].where(C[[x for x in ids if x in A]].notna()).sum(axis=1) / 1e8
+        lpast = la.iloc[max(0, i - 20):i]
         layers.append({"l": lname, "n": len(ids), "avg": r1(float(cc.mean()) * 100, 2), "up": r1(float((cc > 0).mean()) * 100, 0),
+                       "amt": r1(float(la.iloc[i]), 1), "amtR": r1(float(la.iloc[i] / lpast.mean()), 2) if len(lpast) >= 10 and lpast.mean() > 0 else None,
                        "zt": int(U.iloc[i][ids].sum()), "d5": r1(float(c5[ids].mean()) * 100, 2),
                        "lead": {"n": meta[best]["n"], "chg": r1(float(cc[best]) * 100, 2)}})
     layers.sort(key=lambda x: -(x["avg"] or -99))
@@ -1116,7 +1124,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             pv = V[sid].iloc[max(0, i - 5):i].mean()
             vr = r1(float(V[sid].iloc[i] / pv), 2) if pd.notna(pv) and pv > 0 and pd.notna(V[sid].iloc[i]) else None
         return {"n": p["n"], "c": p["c"], "l": p.get("l"), "tier": p.get("tier"), "chg": r1(float(ci[sid]) * 100, 2), "vr": vr,
-                "amt": r1(float(A[sid].iloc[i]) / 1e8, 2) if sid in A and pd.notna(A[sid].iloc[i]) else None,
+                "amt": r1(float(A[sid].iloc[i]) / 1e8, 2) if sid in A and pd.notna(A[sid].iloc[i]) and A[sid].iloc[i] >= 1e6 else None,   # 不足 100 万多为成交量单位异常（北交所），不显示
                 "zt": bool(U.iloc[i][sid]), "zb": bool(T.iloc[i][sid] and not U.iloc[i][sid])}
     srt = ci.sort_values()
     movers = {"up": [mover(x) for x in srt.index[::-1][:5]], "down": [mover(x) for x in srt.index[:5]]}
@@ -1126,7 +1134,94 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg", "amt", "amtR", "rel")} | {"me": (o.get("me") or {}).get("med")} for o in series],
             "rel5": rel5, "movers": movers,
             "seal20": r1(sum(o["seal"] for o in series if o.get("seal") is not None) / max(1, sum(o.get("seal") is not None for o in series)), 0),
-            "ladder": lad, "broke": broke, "down": dts, "layers": layers, "themes": themes, "rule": MOOD_RULE}
+            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE}
+
+
+MOVE_TYPES = ["封涨停板", "打开涨停板", "火箭发射", "大笔买入", "高台跳水", "大笔卖出", "封跌停板"]
+
+
+def tape_extras(tape: dict, pool: list[dict]) -> dict:
+    """给“今日盘面”补三样只有当天才有的数据：东财涨停池的封板时间和炸板次数、iFinD 的涨停原因、东财盘口异动。"""
+    if not tape.get("ok"):
+        return tape
+    d = tape["asOf"]
+    by = {p["c"]: p for p in pool if p["m"] == "A股" and not p["control"]}
+    hm = lambda v: (lambda x: f"{x[:2]}:{x[2:4]}")(str(v).split(".")[0].zfill(6)) if v is not None and str(v).strip() not in ("", "nan", "-") else None
+
+    # 1. 东财涨停池、炸板池：首次和最后封板时间、炸板次数、封板资金
+    info: dict[str, dict] = {}
+    for fn in ("stock_zt_pool_em", "stock_zt_pool_zbgc_em"):
+        try:
+            df = call(fn, date=d.replace("-", ""))
+            for _, r in df.iterrows():
+                c = str(r["代码"]).zfill(6)
+                if c in by:
+                    info[c] = {"first": hm(r.get("首次封板时间")), "last": hm(r.get("最后封板时间")),
+                               "open": int(r["炸板次数"]) if pd.notna(r.get("炸板次数")) else None,
+                               "fund": r1(float(r["封板资金"]) / 1e8, 2) if pd.notna(r.get("封板资金")) else None}
+            time.sleep(PAUSE)
+        except Exception as e:
+            ISSUES.append(f"东财{'涨停池' if fn == 'stock_zt_pool_em' else '炸板池'}取数失败（{type(e).__name__}），封板时间不显示")
+
+    # 2. iFinD 涨停原因类别（按日缓存）
+    zt_codes = [x["c"] for r in tape["ladder"] for x in r["names"]]
+    f = CACHE / "ifind" / f"ztr_{d}.json"
+    reasons: dict = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    need = [c for c in zt_codes if c not in reasons]
+    key = ENV.get("IFIND_MCP_KEY", "")
+    if need and key:
+        ifd = IFD.get("ifd") or ifind.IFind(key, CACHE, ISSUES)
+        try:
+            for k in range(0, len(need), 30):
+                q = "、".join(ifind.ifind_code("A股", c) for c in need[k:k + 30]) + f" {d[:4]}年{d[5:7]}月{d[8:]}日的涨停原因类别"
+                for r in ifind.parse_tables(ifd.ask("stock", "search_stocks", q)):
+                    c = str(r.get("股票代码", "")).split(".")[0]
+                    v = next((str(v).strip() for kk, v in r.items() if kk.startswith("涨停原因")), "")
+                    if c:
+                        reasons[c] = v
+            for c in need:
+                reasons.setdefault(c, "")
+            f.parent.mkdir(exist_ok=True)
+            f.write_text(json.dumps(reasons, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            ISSUES.append(f"iFinD 涨停原因取数失败（{type(e).__name__}）")
+    for r in tape["ladder"]:
+        for x in r["names"]:
+            x["why"] = reasons.get(x["c"]) or ""
+            x.update({k: v for k, v in info.get(x["c"], {}).items() if v is not None})
+    for x in tape["broke"]:
+        x.update({k: v for k, v in info.get(x["c"], {}).items() if v is not None and k in ("first", "open")})
+    for side in ("up", "down"):
+        for x in tape["movers"][side]:
+            if x.get("zt"):
+                x["why"] = reasons.get(x["c"]) or ""
+
+    # 3. 东财盘口异动：只反映最近一个交易日；交易时间内运行时数据不完整，跳过
+    now = dt.datetime.now()
+    tape["moves"] = None
+    if not (now.weekday() < 5 and dt.time(9, 15) <= now.time() <= dt.time(15, 5)):
+        agg: dict = {}
+        ok = 0
+        for t in MOVE_TYPES:
+            try:
+                df = call("stock_changes_em", symbol=t)
+                ok += 1
+                for _, r in df.iterrows():
+                    c = str(r["代码"]).zfill(6)
+                    if c not in by:
+                        continue
+                    tm = str(r["时间"])[:5]
+                    k = (c, t)
+                    if k not in agg:
+                        agg[k] = {"t": tm, "c": c, "n": by[c]["n"], "tier": by[c].get("tier"), "type": t, "k": 0}
+                    agg[k]["k"] += 1
+                    agg[k]["t"] = min(agg[k]["t"], tm)
+                time.sleep(PAUSE)
+            except Exception as e:
+                ISSUES.append(f"东财盘口异动（{t}）取数失败（{type(e).__name__}）")
+        if ok:
+            tape["moves"] = sorted(agg.values(), key=lambda x: x["t"])
+    return tape
 
 
 # ───────────────────────── 主流程 ─────────────────────────
@@ -1351,7 +1446,7 @@ def main() -> None:
 
     # 打板统计
     limits = limit_stats(pool, px)
-    mood = market_mood(pool, px, board, bench.get("A股"))
+    mood = tape_extras(market_mood(pool, px, board, bench.get("A股")), pool)
 
     # 4. 近一月涨跌排行
     rankings = {}
