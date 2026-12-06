@@ -433,7 +433,7 @@
       xAxis: catAxis(s.map(x => x.d.slice(5)), { axisLabel: Object.assign({ interval: 4 }, TXT) }),
       yAxis: [valAxis({ minInterval: 1, splitNumber: 3 }), valAxis({ min: 0, max: 100, interval: 50, splitLine: { show: false }, position: 'right' })],
       series: [barSeries('涨停', s.map(x => x.zt), C.up, { stack: 'a', barMaxWidth: 12 }), barSeries('炸板', s.map(x => x.zb), '#ef9f99', { stack: 'a', barMaxWidth: 12 }),
-        barSeries('跌停', s.map(x => -x.dt), C.down, { stack: 'b', barMaxWidth: 12, itemStyle: { color: C.down, borderRadius: [0, 0, 4, 4] }, tooltip: { valueFormatter: v => Math.abs(v) } }),
+        barSeries('跌停', s.map(x => -x.dt), C.down, { stack: 'a', barMaxWidth: 12, itemStyle: { color: C.down, borderRadius: [0, 0, 4, 4] }, tooltip: { valueFormatter: v => Math.abs(v) } }),
         lineSeries('情绪分', s.map(x => x.score), C.ink, { yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.5, color: C.ink },
           markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', color: C.axis, width: 1 }, data: [{ yAxis: 20 }, { yAxis: 80 }] } })]
     });
@@ -774,7 +774,7 @@
       xAxis: catAxis(s.map(x => x.d.slice(5)), { axisLabel: Object.assign({ interval: 9 }, TXT) }),
       yAxis: [valAxis({ minInterval: 1, splitNumber: 3 }), valAxis({ minInterval: 1, splitNumber: 3, splitLine: { show: false }, position: 'right' })],
       series: [barSeries('涨停', s.map(x => x.up), C.up, { stack: 'a', barMaxWidth: 10 }), barSeries('炸板', s.map(x => x.broke), '#ef9f99', { stack: 'a', barMaxWidth: 10 }),
-        barSeries('跌停', s.map(x => -x.down), C.down, { stack: 'b', barMaxWidth: 10, itemStyle: { color: C.down, borderRadius: [0, 0, 4, 4] }, tooltip: { valueFormatter: v => Math.abs(v) } }),
+        barSeries('跌停', s.map(x => -x.down), C.down, { stack: 'a', barMaxWidth: 10, itemStyle: { color: C.down, borderRadius: [0, 0, 4, 4] }, tooltip: { valueFormatter: v => Math.abs(v) } }),
         lineSeries('最高连板', s.map(x => x.height), C.ink, { yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.5, color: C.ink } })]
     });
   }
