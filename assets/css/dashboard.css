@@ -502,3 +502,37 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .mood-core { color: var(--navy); }
 @media (max-width: 1100px) { .mood-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } .mood-grid, .mood-grid--b, .mood-movers { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { .mood-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mood-t .stat-v { font-size: 19px; } }
+
+/* 事件分级（2.1 矩阵、2.2、催化日历） */
+.gr { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 1; margin-right: 6px; vertical-align: 1px; flex: none; }
+.gr--S { background: var(--ink); color: #fff; }
+.gr--A { background: var(--amber-wash); color: var(--amber-ink); }
+.gr--B { background: var(--surface); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.mx th.mx-agg { color: var(--ink); }
+.mx .mx-sep { padding-right: 10px; }
+.mx tr.is-out th[scope="row"] { color: var(--ink-3); }
+.mx tr.is-out .mx-c { opacity: .42; }
+.mx tr.is-out .gr { opacity: .6; }
+.mx-note { font-size: 13px; color: var(--ink-2); margin-bottom: var(--s-3); }
+.mx-note b { color: var(--ink); }
+.mx-out-key { color: var(--ink-3); }
+.mx-check { margin-top: var(--s-3); padding-top: var(--s-3); border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); line-height: 1.9; }
+.mx-check b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+.mx-check .gr { margin-left: 6px; margin-right: 4px; }
+.mx-foot .gr { margin-right: 3px; }
+.ev-why { font-size: 13px; color: var(--ink-2); margin: var(--s-2) 0 var(--s-3); line-height: 1.6; }
+.ev-stock { padding: var(--s-3) 0; border-top: 1px solid var(--line); }
+.ev-stock .block-h b { color: var(--ink); font-weight: 600; }
+.ev-sum { padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.ev-sum .block-h { margin-top: var(--s-3); }
+.ev-sum .block-h:first-child { margin-top: 0; }
+.tbl--s { font-size: 13px; }
+.tbl--s th, .tbl--s td { padding: 5px 8px 5px 0; }
+.ev-mv { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 2px 8px; font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ev-mv:last-child { border-bottom: 0; }
+.ev-mv b { grid-row: span 2; font-weight: 500; color: var(--ink-2); }
+.cal-t .gr { vertical-align: 0; }
+.mx-rh { display: flex; align-items: center; max-width: 236px; }
+.mx-rn { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.mx th[scope="row"] .mx-rn small { display: block; margin: 0; font-size: 11.5px; }
+.mx th[scope="row"]:has(.mx-rh) { max-width: none; }

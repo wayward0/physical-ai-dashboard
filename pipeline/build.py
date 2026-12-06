@@ -1361,12 +1361,24 @@ def main() -> None:
 
     # 3. 事件回溯
     events = evcfg["events"]
+    gcfg = evcfg.get("grading", {})
+    by_name = {}
+    for j, p in enumerate(pool):
+        by_name.setdefault(p["n"], j)
+    co_rel = {}   # 公司 → {市场: [候选池下标]}
+    for co, cfg_ in evcfg.get("companies", {}).items():
+        co_rel[co] = {m: [by_name[n] for n in names if n in by_name and pool[by_name[n]]["m"] == m] for m, names in cfg_.get("rel", {}).items()}
+        for m, names in cfg_.get("rel", {}).items():
+            for n in names:
+                if n not in by_name or pool[by_name[n]]["m"] != m:
+                    ISSUES.append(f"events.json 里 {co} 的相关标的“{n}”不在候选池的{m}中，已忽略")
+    mapped = {j for d_ in co_rel.values() for js in d_.values() for j in js}
     cells = []
     for ev in events:
         row = []
-        for p in pool:
+        for j, p in enumerate(pool):
             df = px.get(p["id"])
-            rel = p["themes"] or p["in"] or p["control"]   # 观察池里只有官方来源的公司不做事件回溯，控制输出体积
+            rel = p["themes"] or p["in"] or p["control"] or j in mapped   # 观察池里只有官方来源的公司不做事件回溯（相关标的映射里的除外），控制输出体积
             row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None and rel else None)
         cells.append(row)
 
@@ -1405,8 +1417,59 @@ def main() -> None:
         screen.append({"name": ev["name"], "d": ev["d"], "type": ev["type"], "origin": ev["origin"], "keep": keep, "why": why, "m": per})
     keep_idx = [i for i, s_ in enumerate(screen) if s_["keep"]]
     dropped = [s_ for s_ in screen if not s_["keep"]]
+
+    def grade_of(ev: dict) -> tuple[str, str]:
+        if ev.get("grade"):
+            return ev["grade"], "人工改定：" + ev.get("gradeWhy", "")
+        lv = next((k for k, ts in gcfg.get("levels", {}).items() if ev["type"] in ts), "低")
+        head = ev.get("co") in gcfg.get("head", [])
+        if ev["type"] == "政策" and ev.get("co") == "政府":
+            return "S", "国家级政策"
+        if head and lv == "高":
+            return "S", "头部公司 × " + ev["type"]
+        if (head and lv == "中") or (not head and lv == "高"):
+            return "A", ("头部公司" if head else "其他公司") + " × " + ev["type"]
+        return "B", ("头部公司" if head else "其他发起方") + " × " + ev["type"]
+
+    def ev_summary(i: int) -> dict:
+        """三地物理AI成分的平均超额，以及各市场实测超额（5 日，缺则 1 日）最高、最低的 3 只。"""
+        agg, mv = {}, {}
+        for m in ["美股", "港股", "A股"]:
+            core = [cells[i][j] for j, p in enumerate(pool) if p["m"] == m and "物理AI" in p["themes"] and cells[i][j]]
+            agg[m] = {k: (r1(sum(c[k] for c in core if c[k] is not None) / max(1, sum(c[k] is not None for c in core)), 1)
+                          if any(c[k] is not None for c in core) else None) for k in ("d1", "d5", "d20")} | {"n": len(core)}
+            rows = [(j, cells[i][j]["d5"] if cells[i][j]["d5"] is not None else cells[i][j]["d1"]) for j, p in enumerate(pool)
+                    if p["m"] == m and cells[i][j] and not p["control"] and (cells[i][j]["d5"] is not None or cells[i][j]["d1"] is not None)]
+            rows.sort(key=lambda x: -x[1])
+            mv[m] = {"up": [[j, r1(v, 1)] for j, v in rows[:3] if v > 0], "down": [[j, r1(v, 1)] for j, v in rows[::-1][:3] if v < 0]}
+        return {"agg": agg, "mv": mv}
+
+    for i, ev in enumerate(events):
+        g, gw = grade_of(ev)
+        ev.update({"grade": g, "gradeWhy": gw, "pass": screen[i]["keep"]}, **ev_summary(i))
+    # 未通过筛选的事件（不含人工剔除的个股公告）：只留 1/5/20 日超额，不带走势，控制体积
+    evx = []
+    for i, ev in enumerate(events):
+        if screen[i]["keep"] or ev.get("drop"):
+            continue
+        evx.append(dict({k: v for k, v in ev.items() if k not in ("keep", "drop")}, why=screen[i]["why"],
+                        cells=[[c["d1"], c["d5"], c["d20"]] if c else None for c in cells[i]]))
+    # 级别检验：各级事件的三地平均 |1 日超额|（国内事件只看 A 股和港股），以及通过筛选的比例
+    grade_check = []
+    for g in ("S", "A", "B"):
+        idx = [i for i, ev in enumerate(events) if ev["grade"] == g and not ev.get("drop")]
+        absd = []
+        for i in idx:
+            ms = [m for m in ("美股", "港股", "A股") if events[i]["origin"] == "海外" or m != "美股"]
+            xs = [abs(events[i]["agg"][m]["d1"]) for m in ms if events[i]["agg"][m]["d1"] is not None]
+            if xs:
+                absd.append(sum(xs) / len(xs))
+        grade_check.append({"g": g, "n": len(idx), "pass": sum(screen[i]["keep"] for i in idx),
+                            "abs1": r1(sum(absd) / len(absd), 2) if absd else None})
     events = [events[i] for i in keep_idx]
     cells = [cells[i] for i in keep_idx]
+    for it in cal:
+        it["grade"] = grade_of({"type": it["type"], "co": it.get("co")})[0] if it["type"] in sum(gcfg.get("levels", {}).values(), []) or it["type"] == "政策" else None
 
     # 按“国内/海外 × 事件类型”汇总：各市场物理AI指数成分的平均超额；另给国内、海外两行合计
     def summarize(idx, label, origin, kind):
@@ -1520,6 +1583,9 @@ def main() -> None:
         "rule": ucfg["rule"],
         "events": events,
         "cells": cells,
+        "evx": evx,
+        "evco": {"focus": evcfg.get("focus", []), "rule": gcfg.get("rule", ""), "check": grade_check,
+                 "companies": {co: {"rel": co_rel[co], "note": c_.get("note", "")} for co, c_ in evcfg.get("companies", {}).items()}},
         "types": type_stats,
         "screen": {"dropped": dropped, "all": screen},
         "rankings": rankings,
