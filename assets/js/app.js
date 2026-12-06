@@ -675,9 +675,8 @@
     const today = tcToday();
     const rows = L.tech.companies.map(c => {
       const past = c.nodes.filter(n => !tcFut(n)), fut = c.nodes.filter(tcFut);
-      const xs = EVS().filter(x => x.e.co === c.co);
       const lr = layerResp(c.co, 'd5').filter(r => r.v != null && r.k >= 2).sort((a, b) => b.v - a.v);
-      return { c: c, last: past[past.length - 1], next: fut[0], nEv: xs.length, nPass: xs.filter(x => x.pass).length, top: lr[0],
+      return { c: c, last: past[past.length - 1], next: fut[0], top: lr[0],
         main: Object.keys(c.routes || {}).filter(k => /^主力/.test(c.routes[k]) && !/已停/.test(c.routes[k])) };
     });
     const nd = n => n ? '<span class="tnum muted">' + esc((n.label || n.d).slice(0, 7)) + '</span> ' + esc(n.n) : '<span class="muted">—</span>';
@@ -689,7 +688,6 @@
         return '<span class="tc-stage tc-stage--mini">' + L.tech.stages.map((st, j) => '<span class="' + (j <= i ? 'on' : '') + '" title="' + st + '"></span>').join('') + '</span> ' + (i > -1 ? L.tech.stages[i] : '—'); } },
       { k: 'last', t: '最近节点', f: r => nd(r.last) },
       { k: 'next', t: '下一个节点', f: r => nd(r.next) },
-      { k: 'ev', t: '事件（通过筛选 / 全部）', num: true, f: r => r.nPass + ' / ' + r.nEv },
       { k: 'top', t: '反应最大的 A 股环节（5D）', cls: 'nowrap', f: r => r.top ? esc(r.top.n) + ' <span class="' + dir(r.top.v) + '">' + pct(r.top.v, 2) + '</span>' : '<span class="muted">事件不足</span>' }
     ], rows);
   }
