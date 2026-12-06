@@ -1,0 +1,14 @@
+{
+ "hf_seen": {
+  "nvidia": [
+   "cosmos3-h-dreams",
+   "cosmos3-h-embodied-nano",
+   "cosmos3-nano-libero10-sdg-export-d2_s43",
+   "cosmos3-nano-libero10-sdg-export-s2_s43",
+   "cosmos3-nano-libero10-sdg-export-s5_2_s43"
+  ],
+  "facebook": [],
+  "ByteDance-Seed": [],
+  "google-deepmind": []
+ }
+}

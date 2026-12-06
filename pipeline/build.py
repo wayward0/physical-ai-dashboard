@@ -34,6 +34,7 @@ import akshare as ak  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ifind  # noqa: E402
+import scan  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HERE = ROOT / "pipeline"
@@ -467,6 +468,7 @@ def fetch_news(pool: list[dict]) -> list[dict]:
         df = call("stock_news_global_cls", symbol="全部")
         for _, r in df.iterrows():
             text = f"{r.get('标题', '')} {r.get('内容', '')}"
+            scan.RAW.append({"t": f"{r.get('发布日期')} {r.get('发布时间')}"[:16], "title": str(r.get("标题") or str(r.get("内容"))[:80]), "src": "财联社", "url": "", "kind": "flash"})
             if KEY_CN.search(text):
                 add(r.get("标题") or str(r.get("内容"))[:60], f"{r.get('发布日期')} {r.get('发布时间')}", "财联社", "", "国内", text=text)
         time.sleep(PAUSE)
@@ -481,6 +483,7 @@ def fetch_news(pool: list[dict]) -> list[dict]:
             df = call(fname)
             for _, r in df.iterrows():
                 text = f"{r.get(tcol, '')} {r.get(ccol, '')}"
+                scan.RAW.append({"t": str(r.get(wcol))[:16], "title": str(r.get(tcol) or str(r.get(ccol))[:80]), "src": src, "url": str(r.get(ucol, "")), "kind": "flash"})
                 if KEY_CN.search(text):
                     add(r.get(tcol) or str(r.get(ccol))[:60], r.get(wcol), src, str(r.get(ucol, "")), "国内", text=text)
             time.sleep(PAUSE)
@@ -494,6 +497,7 @@ def fetch_news(pool: list[dict]) -> list[dict]:
             df = call("stock_news_em", symbol=s["c"])
             for _, r in df.iterrows():
                 title = str(r.get("新闻标题", ""))
+                scan.RAW.append({"t": str(r.get("发布时间"))[:16], "title": title, "src": str(r.get("文章来源", "东方财富")), "url": str(r.get("新闻链接", "")), "kind": "stock", "stock": s["n"]})
                 if KEY_CN.search(title):
                     add(title, r.get("发布时间"), str(r.get("文章来源", "东方财富")), str(r.get("新闻链接", "")), "国内", [s["n"]])
             time.sleep(PAUSE)
@@ -515,12 +519,13 @@ def fetch_news(pool: list[dict]) -> list[dict]:
             root = ET.fromstring(http_text(url))
             for it in root.iter("item"):
                 title = (it.findtext("title") or "").strip()
-                if not pat.search(title):
-                    continue
                 pub = it.findtext("pubDate") or ""
                 try:
                     when = pd.to_datetime(pub, utc=True).tz_convert("Asia/Shanghai").strftime("%Y-%m-%d %H:%M")
                 except Exception:
+                    continue
+                scan.RAW.append({"t": when, "title": title, "src": src, "url": (it.findtext("link") or "").strip(), "kind": "rss"})
+                if not pat.search(title):
                     continue
                 add(title, when, src, (it.findtext("link") or "").strip(), region)
         except Exception as e:
@@ -1225,6 +1230,30 @@ def tape_extras(tape: dict, pool: list[dict]) -> dict:
 
 
 # ───────────────────────── 主流程 ─────────────────────────
+def tech_out(tech: dict, events: list[dict], cal: list[dict]) -> dict:
+    """重点公司技术链：techchain.json 的节点 + 事件库里该公司的事件（日期相差 3 天以内视为同一节点）+ 催化日历里还没发生的事件。"""
+    today = dt.date.today().isoformat()
+    out = {"routes": tech["routes"], "stages": tech["stages"], "companies": []}
+    for c in tech["companies"]:
+        nodes = [dict(g, kind="gen") for g in c["gens"]]
+        for e in events:
+            if e.get("co") != c["co"]:
+                continue
+            m = next((n for n in nodes if n["kind"] == "gen" and "ev" not in n
+                      and abs((dt.date.fromisoformat(n["d"]) - dt.date.fromisoformat(e["d"])).days) <= 3), None)
+            info = {"ev": e["name"], "evd": e["d"], "grade": e.get("grade"), "pass": e.get("pass"), "type": e["type"], "auto": e.get("auto", False)}
+            if m:
+                m.update(info)
+            else:
+                nodes.append({"d": e["d"], "n": e["name"], "line": "事件库", "route": "", "stage": "", "p": "", "src": e.get("src", ""), "kind": "ev"} | info)
+        for it in cal:
+            if it.get("co") == c["co"] and it["when"] >= today:
+                nodes.append({"d": it["when"], "n": it["title"], "label": it["label"], "kind": "future", "grade": it.get("grade"), "type": it["type"]})
+        nodes.sort(key=lambda n: n["d"])
+        out["companies"].append({k: v for k, v in c.items() if k not in ("gens", "alias")} | {"nodes": nodes})
+    return out
+
+
 def main() -> None:
     global REFRESH
     ap = argparse.ArgumentParser()
@@ -1359,26 +1388,80 @@ def main() -> None:
     chart = {"dates": [d[5:] for d in chart_df.index.tolist()], "full": chart_df.index.tolist(),
              "series": [{"name": k, "data": [r1(x, 1) for x in chart_df[k].tolist()]} for k in chart_df.columns]}
 
+    # 5. 新闻与舆情
+    news, cn, hn = [], {"hot": [], "xq": [], "hotTotal": 0}, {"weeks": [], "series": [], "top": []}
+    moods = {"cn": None, "ov": None}
+    if not args.skip_social:
+        print("抓取新闻…", flush=True)
+        news = fetch_news(pool)
+        print(f"  {len(news)} 条", flush=True)
+        print("抓取舆情…", flush=True)
+        cn = fetch_sentiment_cn(pool)
+        hn = fetch_hn()
+        ann = llm_annotate([n["title"] for n in news] + [t["title"] for t in hn["top"]])
+        if LLM_STATE["ok"]:
+            kept = []
+            for n in news:
+                a = ann.get(n["title"])
+                if a is None:
+                    kept.append(n)
+                elif a["rel"]:
+                    kept.append(dict(n, tag=a["tag"], sent=a["sent"], cat=a["cat"], zh=a["zh"]))
+            news = kept
+            for t in hn["top"]:
+                a = ann.get(t["title"])
+                if a:
+                    t.update(sent=a["sent"], zh=a["zh"])
+            moods = {
+                "cn": mood([n["sent"] for n in news if n["region"] == "国内" and "sent" in n]),
+                "ov": mood([n["sent"] for n in news if n["region"] == "海外" and "sent" in n] + [t["sent"] for t in hn["top"] if "sent" in t]),
+            }
+
     # 3. 事件回溯
-    events = evcfg["events"]
+    tech = json.loads((HERE / "techchain.json").read_text(encoding="utf-8"))
+    today_s = dt.date.today().isoformat()
+    scanres = {"auto": [], "pending": [], "log": None}
+    if not args.skip_social:
+        print("扫描新事件…", flush=True)
+        try:
+            scanres = scan.run(tech, evcfg["events"], today_s, ISSUES)
+            print(f"  {scanres['log']}", flush=True)
+        except Exception as e:
+            ISSUES.append(f"事件自动扫描失败（{type(e).__name__}: {str(e)[:60]}）")
+            scanres["auto"] = json.loads((HERE / "events_auto.json").read_text(encoding="utf-8")) if (HERE / "events_auto.json").exists() else []
+    else:
+        scanres["auto"] = json.loads((HERE / "events_auto.json").read_text(encoding="utf-8")) if (HERE / "events_auto.json").exists() else []
+    events = evcfg["events"] + [{k: v for k, v in e.items() if k != "key"} for e in scanres["auto"]]
+    events.sort(key=lambda e: e["d"])
     gcfg = evcfg.get("grading", {})
-    by_name = {}
-    for j, p in enumerate(pool):
-        by_name.setdefault(p["n"], j)
-    co_rel = {}   # 公司 → {市场: [候选池下标]}
-    for co, cfg_ in evcfg.get("companies", {}).items():
-        co_rel[co] = {m: [by_name[n] for n in names if n in by_name and pool[by_name[n]]["m"] == m] for m, names in cfg_.get("rel", {}).items()}
-        for m, names in cfg_.get("rel", {}).items():
-            for n in names:
-                if n not in by_name or pool[by_name[n]]["m"] != m:
-                    ISSUES.append(f"events.json 里 {co} 的相关标的“{n}”不在候选池的{m}中，已忽略")
-    mapped = {j for d_ in co_rel.values() for js in d_.values() for j in js}
+    ment = scan.mentions(events + scanres["pending"], tech, {p["n"] for p in pool if p["m"] == "A股"}, today_s) if not args.skip_social else scan._load(scan.MENT_F, {})
+    jx = {p["n"]: j for j, p in enumerate(pool)}
+    for e in events:
+        ms = ment.get(e["d"] + "|" + e["name"])
+        if ms:
+            e["ment"] = [[jx.get(m[0], -1), m[0], m[1], m[2], m[3]] for m in ms]
+    # 市场概念板块（同花顺）：事件后板块指数相对中证全指的超额，只作炒作口径参考
+    cpt_px = {}
+    for c in tech["companies"]:
+        for name in c.get("concepts", []):
+            cpt_px[name] = cached("ths_" + re.sub(r"\W", "", name), [("同花顺", lambda n=name: ak.stock_board_concept_index_ths(symbol=n, start_date="20230701", end_date=TODAY)
+                                                                   .rename(columns={"收盘价": "收盘", "开盘价": "开盘", "最高价": "最高", "最低价": "最低"}))])
+    co_cpt = {c["co"]: c.get("concepts", []) for c in tech["companies"]}
+    for e in events:
+        rows = []
+        for name in co_cpt.get(e.get("co"), []):
+            df = cpt_px.get(name)
+            c_ = event_cell(df, bench.get("A股"), "A股", e) if df is not None else None
+            if c_:
+                rows.append([name, c_["d1"], c_["d5"], c_["d20"]])
+        if rows:
+            e["cpt"] = rows
     cells = []
     for ev in events:
         row = []
         for j, p in enumerate(pool):
             df = px.get(p["id"])
-            rel = p["themes"] or p["in"] or p["control"] or j in mapped   # 观察池里只有官方来源的公司不做事件回溯（相关标的映射里的除外），控制输出体积
+            rel = p["themes"] or p["in"] or p["control"]   # 观察池里只有官方来源的公司不做事件回溯，控制输出体积
             row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None and rel else None)
         cells.append(row)
 
@@ -1468,6 +1551,7 @@ def main() -> None:
                 absd.append(sum(xs) / len(xs))
         grade_check.append({"g": g, "n": len(idx), "pass": sum(screen[i]["keep"] for i in idx),
                             "abs1": r1(sum(absd) / len(absd), 2) if absd else None})
+    events_all = list(events)   # 含未通过筛选的，供技术链用
     events = [events[i] for i in keep_idx]
     cells = [cells[i] for i in keep_idx]
     for it in cal:
@@ -1526,35 +1610,6 @@ def main() -> None:
 
     as_of = max(df["date"].iloc[-1] for df in px.values()) if px else ""
 
-    # 5. 新闻与舆情
-    news, cn, hn = [], {"hot": [], "xq": [], "hotTotal": 0}, {"weeks": [], "series": [], "top": []}
-    moods = {"cn": None, "ov": None}
-    if not args.skip_social:
-        print("抓取新闻…", flush=True)
-        news = fetch_news(pool)
-        print(f"  {len(news)} 条", flush=True)
-        print("抓取舆情…", flush=True)
-        cn = fetch_sentiment_cn(pool)
-        hn = fetch_hn()
-        ann = llm_annotate([n["title"] for n in news] + [t["title"] for t in hn["top"]])
-        if LLM_STATE["ok"]:
-            kept = []
-            for n in news:
-                a = ann.get(n["title"])
-                if a is None:
-                    kept.append(n)
-                elif a["rel"]:
-                    kept.append(dict(n, tag=a["tag"], sent=a["sent"], cat=a["cat"], zh=a["zh"]))
-            news = kept
-            for t in hn["top"]:
-                a = ann.get(t["title"])
-                if a:
-                    t.update(sent=a["sent"], zh=a["zh"])
-            moods = {
-                "cn": mood([n["sent"] for n in news if n["region"] == "国内" and "sent" in n]),
-                "ov": mood([n["sent"] for n in news if n["region"] == "海外" and "sent" in n] + [t["sent"] for t in hn["top"] if "sent" in t]),
-            }
-
     # 标的池：指数成分加对照组，供事件回溯和标的池表格使用
     for p in pool:
         df = px.get(p["id"])
@@ -1586,8 +1641,10 @@ def main() -> None:
         "events": events,
         "cells": cells,
         "evx": evx,
-        "evco": {"focus": evcfg.get("focus", []), "rule": gcfg.get("rule", ""), "check": grade_check,
-                 "companies": {co: {"rel": co_rel[co], "note": c_.get("note", "")} for co, c_ in evcfg.get("companies", {}).items()}},
+        "evco": {"focus": evcfg.get("focus", []), "rule": gcfg.get("rule", ""), "check": grade_check},
+        "scan": {"log": scanres["log"], "pending": [{k: v for k, v in e.items() if k != "key"} for e in scanres["pending"]],
+                 "rule": scan.__doc__.split("\n\n", 1)[1].split("文件：")[0].strip()},
+        "tech": tech_out(tech, events_all, cal),
         "types": type_stats,
         "screen": {"dropped": dropped, "all": screen},
         "rankings": rankings,

@@ -1,0 +1,154 @@
+{
+  "_note": "重点公司技术链（2026-12-06 起）。gens 为技术节点：每条附出处，未能核实的节点不写；同一公司事件库里的模型、产品、量产类事件会在 build 时自动并入（去重：同公司、日期相差 3 天以内）。partners 只收有公开出处的合作关系，没有就留空。alias / products 供自动扫描识别新闻用；concepts 为同花顺概念板块名，只作“市场概念”口径。",
+  "routes": [
+    {"k": "像素生成式", "d": "预测未来视频帧"},
+    {"k": "隐空间 / 特征预测", "d": "预测抽象表征，不重建像素"},
+    {"k": "动作条件世界动作模型", "d": "输入动作、输出状态与动作"},
+    {"k": "机器人基础模型（VLA）", "d": "视觉—语言—动作，直接输出机器人动作"},
+    {"k": "端到端智驾", "d": "从传感器输入直接到驾驶控制"},
+    {"k": "人形本体", "d": "整机与关节、执行器硬件"}
+  ],
+  "stages": ["研究", "预览", "公开", "商用", "量产"],
+  "companies": [
+    {
+      "co": "谷歌", "full": "Google / DeepMind / Waymo", "region": "海外",
+      "alias": "谷歌|Google|DeepMind|Waymo|Genie ?\\d|Gemini Robotics",
+      "products": ["Genie", "Gemini Robotics", "Waymo World Model", "Waymo"],
+      "concepts": [],
+      "routes": {"像素生成式": "主力：Genie 系列、Waymo World Model", "机器人基础模型（VLA）": "布局：Gemini Robotics", "端到端智驾": "布局：Waymo"},
+      "product": {"form": "研究预览 → 订阅产品（Project Genie）；机器人推理模型走 API", "open": "闭源", "stage": "公开", "money": "订阅、云 API；Waymo 出行服务"},
+      "chain": {"算力": "自研 TPU", "数据": "网络视频；Waymo 车队数据", "仿真": "Genie 可作为智能体训练环境；Waymo World Model 生成驾驶场景", "本体": "Gemini Robotics 面向第三方机器人本体", "应用": "Waymo Robotaxi"},
+      "curve": {"title": "Genie 系列能力", "x": ["Genie 2", "Genie 3", "Project Genie", "Genie 4"], "series": [{"n": "分辨率（p）", "v": [360, 720, 720, 1440]}, {"n": "帧率（fps）", "v": [1, 24, 24, 60]}, {"n": "可持续时长（秒）", "v": [15, 180, 60, 120]}], "note": "Genie 2 帧率“不足 1fps”按 1 画，Genie 3 时长“数分钟”按 180 秒画"},
+      "gens": [
+        {"d": "2024-02-23", "n": "Genie（论文）", "line": "Genie", "route": "像素生成式", "stage": "研究", "p": "110 亿参数；从无标注网络视频学习，生成可操作的 2D 环境；ICML 2024 最佳论文", "src": "arXiv 2402.15391"},
+        {"d": "2024-12-04", "n": "Genie 2", "line": "Genie", "route": "像素生成式", "stage": "预览", "p": "3D 可交互世界；360p，不足 1fps，可持续 10–20 秒", "src": "Google DeepMind"},
+        {"d": "2025-03-12", "n": "Gemini Robotics", "line": "Gemini Robotics", "route": "机器人基础模型（VLA）", "stage": "研究", "p": "基于 Gemini 的视觉—语言—动作模型", "src": "Google DeepMind"},
+        {"d": "2025-08-05", "n": "Genie 3", "line": "Genie", "route": "像素生成式", "stage": "预览", "p": "720p、24fps 实时生成，可持续数分钟", "src": "Google DeepMind"},
+        {"d": "2025-09-25", "n": "Gemini Robotics 1.5 / ER 1.5", "line": "Gemini Robotics", "route": "机器人基础模型（VLA）", "stage": "预览", "p": "VLA 模型 + 规划推理模型；ER 1.5 通过 Gemini API 向开发者开放，1.5 仅向部分合作方开放", "src": "Google DeepMind"},
+        {"d": "2026-01-29", "n": "Project Genie 公众开放", "line": "Genie", "route": "像素生成式", "stage": "公开", "p": "AI Ultra 订阅用户可用；720p、24fps，单次 60 秒", "src": "Google"},
+        {"d": "2026-02-06", "n": "Waymo World Model", "line": "Waymo", "route": "像素生成式", "stage": "研究", "p": "生成驾驶场景，用于仿真与数据，内部使用", "src": "Waymo"},
+        {"d": "2026-10-27", "n": "Genie 4", "line": "Genie", "route": "像素生成式", "stage": "预览", "p": "1440p、60fps，约 2 分钟；支持动作、语言改写与音频", "src": "Google DeepMind"}
+      ],
+      "partners": []
+    },
+    {
+      "co": "英伟达", "full": "NVIDIA", "region": "海外",
+      "alias": "英伟达|NVIDIA|Nvidia|黄仁勋|Cosmos|GR00T|Jetson|Isaac|Omniverse",
+      "products": ["Cosmos", "GR00T", "Jetson Thor", "Jetson", "Isaac", "Omniverse"],
+      "concepts": ["英伟达概念"],
+      "routes": {"动作条件世界动作模型": "主力：Cosmos 3", "像素生成式": "布局：Cosmos 世界基础模型", "机器人基础模型（VLA）": "主力：Isaac GR00T 系列"},
+      "product": {"form": "开放模型 + 仿真平台 + 芯片与开发套件", "open": "开放权重（商用许可）", "stage": "商用", "money": "卖算力：数据中心 GPU、Jetson 机器人端模组；模型免费带动算力需求"},
+      "chain": {"算力": "数据中心 GPU；Jetson Thor 机器人端算力", "数据": "Cosmos 生成合成数据", "仿真": "Omniverse、Isaac Sim / Lab", "本体": "GR00T 面向第三方人形机器人"},
+      "gens": [
+        {"d": "2024-03-18", "n": "Project GR00T（GTC 2024）", "line": "GR00T", "route": "机器人基础模型（VLA）", "stage": "研究", "p": "人形机器人基础模型项目，同时预告 Jetson Thor", "src": "NVIDIA"},
+        {"d": "2025-01-06", "n": "Cosmos（CES 2025）", "line": "Cosmos", "route": "像素生成式", "stage": "公开", "p": "世界基础模型平台，开放模型许可", "src": "NVIDIA"},
+        {"d": "2025-03-18", "n": "GR00T N1（GTC 2025）", "line": "GR00T", "route": "机器人基础模型（VLA）", "stage": "公开", "p": "开源人形机器人基础模型", "src": "NVIDIA"},
+        {"d": "2025-08-25", "n": "Jetson Thor 发售", "line": "Jetson", "route": "", "stage": "商用", "p": "开发套件 3,499 美元；T5000 模组 128GB 内存、功耗 130W", "src": "NVIDIA"},
+        {"d": "2026-03-16", "n": "GR00T N1.7 / N2 预览（GTC 2026）", "line": "GR00T", "route": "机器人基础模型（VLA）", "stage": "商用", "p": "N1.7 早期访问、可商用；N2 基于 DreamZero 研究，计划年底前推出", "src": "NVIDIA"},
+        {"d": "2026-06-01", "n": "Cosmos 3", "line": "Cosmos", "route": "动作条件世界动作模型", "stage": "公开", "p": "支持动作输入与输出，开放权重", "src": "NVIDIA"}
+      ],
+      "partners": []
+    },
+    {
+      "co": "特斯拉", "full": "Tesla", "region": "海外",
+      "alias": "特斯拉|Tesla|Optimus|擎天柱|FSD|Robotaxi|Cybercab",
+      "products": ["FSD", "Optimus", "Robotaxi", "Cybercab"],
+      "concepts": ["特斯拉概念"],
+      "routes": {"端到端智驾": "主力：FSD（V12 起端到端）", "人形本体": "主力：Optimus", "像素生成式": "布局：FSD V15 Reality View（初步归类，待核对）"},
+      "product": {"form": "垂直整合：自研芯片 + 自有车队数据 + 整车 + 软件", "open": "闭源", "stage": "量产（FSD）；试运营（Robotaxi）；研发（Optimus）", "money": "整车销售、FSD 软件、Robotaxi 出行服务"},
+      "chain": {"算力": "自研车端 AI 芯片与训练集群", "数据": "自有车队采集的驾驶视频", "本体": "Optimus 人形机器人；整车", "应用": "FSD、Robotaxi"},
+      "gens": [
+        {"d": "2024-10-10", "n": "We, Robot 发布会", "line": "Robotaxi", "route": "端到端智驾", "stage": "研究", "p": "Cybercab、Robovan 概念车，Optimus 现场展示", "src": "Tesla"},
+        {"d": "2025-06-22", "n": "Robotaxi 奥斯汀试运营", "line": "Robotaxi", "route": "端到端智驾", "stage": "预览", "p": "小范围邀请用户，固定价 4.20 美元；次日股价收涨约 8%", "src": "Bloomberg"},
+        {"d": "2025-10-16", "n": "FSD V14.1 推送", "line": "FSD", "route": "端到端智驾", "stage": "量产", "p": "仅限 AI4 硬件车辆", "src": "Not a Tesla App（第三方版本追踪）"},
+        {"d": "2026-02-17", "n": "首辆量产 Cybercab 下线", "line": "Robotaxi", "route": "端到端智驾", "stage": "量产", "p": "得州超级工厂下线；4 月起持续生产，爬坡缓慢", "src": "Carscoops、Electrek"},
+        {"d": "2026-11-21", "n": "FSD V15 推送", "line": "FSD", "route": "端到端智驾", "stage": "量产", "p": "开始推送，含 Reality View", "src": "EET-China"}
+      ],
+      "pending": "Optimus V3：原定 2026 年一季度亮相，多次推迟，截至 2026-12-04 仍无日期（Yahoo Finance）",
+      "partners": []
+    },
+    {
+      "co": "OpenAI", "full": "OpenAI", "region": "海外",
+      "alias": "OpenAI|Sora",
+      "products": ["Sora"],
+      "concepts": ["AI视频"],
+      "routes": {"像素生成式": "主力（已停）：Sora，2026-04-26 起下线", "机器人基础模型（VLA）": "布局：自建机器人团队，尚无产品"},
+      "product": {"form": "消费者订阅（ChatGPT Plus / Pro）+ 独立应用", "open": "闭源", "stage": "Sora 已下线；机器人在研", "money": "订阅"},
+      "chain": {"应用": "视频生成（Sora，已下线）", "本体": "人形机器人在研，报道称最早 2027 年公开演示"},
+      "gens": [
+        {"d": "2024-02-15", "n": "Sora 预览", "line": "Sora", "route": "像素生成式", "stage": "预览", "p": "最长 60 秒、1080p，仅向少数测试者开放", "src": "OpenAI"},
+        {"d": "2024-12-09", "n": "Sora Turbo 公众开放", "line": "Sora", "route": "像素生成式", "stage": "公开", "p": "最高 1080p、20 秒；随 ChatGPT Plus / Pro 提供，英国和欧洲经济区除外", "src": "OpenAI"},
+        {"d": "2025-09-30", "n": "Sora 2", "line": "Sora", "route": "像素生成式", "stage": "公开", "p": "音画同步生成，推出独立应用", "src": "OpenAI"},
+        {"d": "2026-04-26", "n": "Sora 产品下线", "line": "Sora", "route": "像素生成式", "stage": "研究", "p": "OpenAI 页面注明自 2026-04-26 起 Sora 不再提供", "src": "OpenAI"}
+      ],
+      "partners": []
+    },
+    {
+      "co": "Meta", "full": "Meta FAIR", "region": "海外",
+      "alias": "\\bMeta\\b|V-JEPA",
+      "products": ["V-JEPA"],
+      "concepts": [],
+      "routes": {"隐空间 / 特征预测": "主力：V-JEPA 系列"},
+      "product": {"form": "开源研究", "open": "开源（V-JEPA 为非商用许可）", "stage": "研究", "money": "不直接变现"},
+      "chain": {},
+      "gens": [
+        {"d": "2024-02-15", "n": "V-JEPA", "line": "V-JEPA", "route": "隐空间 / 特征预测", "stage": "研究", "p": "非生成式，在抽象表征空间预测被遮挡的视频片段；CC BY-NC 许可", "src": "Meta AI"},
+        {"d": "2025-06-11", "n": "V-JEPA 2", "line": "V-JEPA", "route": "隐空间 / 特征预测", "stage": "公开", "p": "开源；可用于机械臂零样本规划", "src": "Meta AI"}
+      ],
+      "partners": []
+    },
+    {
+      "co": "字节", "full": "字节跳动 Seed / 火山引擎", "region": "国内",
+      "alias": "字节|ByteDance|豆包|火山引擎|Seedance|Seedream|即梦|GR-[1-9]",
+      "products": ["Seedance", "Seedream", "豆包", "GR-"],
+      "concepts": ["抖音概念(字节概念)"],
+      "routes": {"像素生成式": "主力：Seedance 系列", "机器人基础模型（VLA）": "主力：GR 系列"},
+      "product": {"form": "云 API（火山引擎）+ 消费者应用（豆包、即梦）", "open": "闭源；GR 系列以论文和技术报告形式发布", "stage": "商用（模型）；研究（机器人，设备优先用于内部数据采集）", "money": "按 token 计费的云调用"},
+      "chain": {"应用": "即梦、豆包等消费者产品；火山引擎面向企业", "本体": "ByteMini 双臂移动机器人（研究用）"},
+      "gens": [
+        {"d": "2023-12-20", "n": "GR-1（论文）", "line": "GR", "route": "机器人基础模型（VLA）", "stage": "研究", "p": "视频生成式预训练 + 机器人数据微调；CALVIN 成功率 88.9% → 94.9%", "src": "arXiv 2312.13139"},
+        {"d": "2024-05-15", "n": "豆包大模型家族", "line": "豆包", "route": "", "stage": "商用", "p": "通用模型 pro-32k 输入 0.0008 元 / 千 tokens，引发大模型价格战", "src": "新华网"},
+        {"d": "2024-10-08", "n": "GR-2", "line": "GR", "route": "机器人基础模型（VLA）", "stage": "研究", "p": "预训练视频扩大到 3800 万段", "src": "arXiv 2410.06158"},
+        {"d": "2024-12-18", "n": "豆包视觉理解模型", "line": "豆包", "route": "", "stage": "商用", "p": "大幅降低视觉理解输入成本；豆包日均 tokens 超 4 万亿", "src": "财联社"},
+        {"d": "2025-06-11", "n": "Seedance 1.0 pro", "line": "Seedance", "route": "像素生成式", "stage": "商用", "p": "1080P、多镜头无缝切换；同场发布豆包 1.6", "src": "新浪财经"},
+        {"d": "2025-07-22", "n": "GR-3 + ByteMini", "line": "GR", "route": "机器人基础模型（VLA）", "stage": "研究", "p": "约 40 亿参数 VLA，配套自研双臂移动机器人", "src": "字节跳动 Seed"},
+        {"d": "2026-02-07", "n": "Seedance 2.0", "line": "Seedance", "route": "像素生成式", "stage": "商用", "p": "数十字提示词生成 15 秒可商用视频；2-10 A 股影视传媒涨停潮", "src": "东方财富、每日经济新闻"},
+        {"d": "2026-06-23", "n": "豆包 2.1 Pro + Seedance 2.5", "line": "Seedance", "route": "像素生成式", "stage": "商用", "p": "豆包日均 token 调用量突破 180 万亿", "src": "新华网"}
+      ],
+      "partners": []
+    },
+    {
+      "co": "华为", "full": "华为乾崑", "region": "国内",
+      "alias": "华为|Huawei|乾崑|鸿蒙智行|WEWA",
+      "products": ["乾崑", "ADS", "WEWA"],
+      "concepts": ["华为汽车"],
+      "routes": {"端到端智驾": "主力：乾崑智驾 ADS", "动作条件世界动作模型": "主力：WEWA 架构（云端世界引擎 + 车端世界行为模型）"},
+      "product": {"form": "向车企供应智驾与座舱解决方案（含鸿蒙智行合作车型）", "open": "闭源", "stage": "量产", "money": "解决方案收入"},
+      "chain": {"算力": "车端计算平台", "仿真": "云端世界引擎生成难例场景", "传感器": "激光雷达等感知硬件", "应用": "乾崑智驾、鸿蒙座舱"},
+      "gens": [
+        {"d": "2024-04-24", "n": "乾崑 ADS 3.0", "line": "ADS", "route": "端到端智驾", "stage": "量产", "p": "GOD 大网 + PDP 网络，首发车位到车位领航；目标年底搭载超 50 万辆", "src": "中国新闻网"},
+        {"d": "2025-04-22", "n": "乾崑 ADS 4（WEWA 架构）", "line": "ADS", "route": "动作条件世界动作模型", "stage": "量产", "p": "云端世界引擎 + 车端世界行为模型；旗舰版支持高速 L3 商用", "src": "科技日报"},
+        {"d": "2026-04-23", "n": "ADS 5 / WEWA 2.0", "line": "ADS", "route": "动作条件世界动作模型", "stage": "量产", "p": "ADS 5 车型搭载", "src": "华为"}
+      ],
+      "partners": []
+    },
+    {
+      "co": "宇树", "full": "宇树科技", "region": "国内",
+      "alias": "宇树|Unitree",
+      "products": ["H2", "G1", "R1", "H1"],
+      "concepts": [],
+      "routes": {"人形本体": "主力：H / G / R 系列人形机器人"},
+      "product": {"form": "整机硬件销售（科研、教育、文娱）", "open": "—", "stage": "量产", "money": "整机销售"},
+      "chain": {"本体": "人形与四足整机"},
+      "curve": {"title": "人形机器人起售价（万元）", "x": ["H1", "G1", "R1（发布）", "R1（2026-06 降价）"], "series": [{"n": "起售价（万元）", "v": [65, 9.9, 3.99, 2.99]}], "note": "H1 价格来自 2025 年报道"},
+      "gens": [
+        {"d": "2024-05-13", "n": "G1", "line": "人形", "route": "人形本体", "stage": "量产", "p": "起售价 9.9 万元", "src": "宇树科技"},
+        {"d": "2025-07-25", "n": "R1", "line": "人形", "route": "人形本体", "stage": "量产", "p": "起售价 3.99 万元，WAIC 前夕发布", "src": "澎湃新闻"},
+        {"d": "2025-10-20", "n": "H2", "line": "人形", "route": "人形本体", "stage": "量产", "p": "身高 180 厘米、体重 70 公斤，首次加入仿生人脸", "src": "证券时报"},
+        {"d": "2026-06-24", "n": "R1 降价至 2.99 万元", "line": "人形", "route": "人形本体", "stage": "量产", "p": "起售价下调 1 万元并现货发售", "src": "东方财富"},
+        {"d": "2026-08-19", "n": "科创板上市", "line": "资本", "route": "", "stage": "量产", "p": "", "src": "上交所"}
+      ],
+      "partners": []
+    }
+  ]
+}
