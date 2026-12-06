@@ -1407,6 +1407,8 @@ def main() -> None:
         best = max(per[m]["hits"] for m in rel) if rel else None
         if ev.get("drop"):
             keep, why = False, "人工剔除：" + ev["drop"]
+        elif ev.get("fail"):
+            keep, why = False, "人工判定不计入：" + ev["fail"]
         elif ev.get("keep"):
             keep, why = True, "人工标注保留"
         elif best is None:
@@ -1452,7 +1454,7 @@ def main() -> None:
     for i, ev in enumerate(events):
         if screen[i]["keep"] or ev.get("drop"):
             continue
-        evx.append(dict({k: v for k, v in ev.items() if k not in ("keep", "drop")}, why=screen[i]["why"],
+        evx.append(dict({k: v for k, v in ev.items() if k not in ("keep", "drop", "fail")}, why=screen[i]["why"],
                         cells=[[c["d1"], c["d5"], c["d20"]] if c else None for c in cells[i]]))
     # 级别检验：各级事件的三地平均 |1 日超额|（国内事件只看 A 股和港股），以及通过筛选的比例
     grade_check = []
