@@ -466,10 +466,11 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .mood-badge { display: inline-flex; align-items: baseline; gap: 8px; padding: 4px 12px; border-radius: 999px; background: color-mix(in srgb, var(--mc) 12%, #fff); color: var(--mc); cursor: help; white-space: nowrap; }
 .mood-l { font-size: 16px; font-weight: 700; }
 .mood-s { font-size: 12px; font-variant-numeric: tabular-nums; }
-.mood-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s-3); margin-bottom: var(--s-4); }
+.mood-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s-3); margin-bottom: var(--s-4); }
 .mood-t { padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .mood-t .stat-v { font-size: 22px; margin: 2px 0 4px; }
 .mood-t .stat-l { line-height: 1.6; }
+.mood-t .stat-v small { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .mood-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 4fr); gap: var(--s-5); align-items: start; }
 .mood-parts { font-size: 12px; color: var(--ink-2); margin: var(--s-2) 0 0; line-height: 1.7; }
 .mood-lad { padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -486,5 +487,9 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .mood-grid table { font-size: 13px; }
 .mood-grid table th, .mood-grid table td { padding-left: 6px; padding-right: 6px; }
 .mood-grid > div { min-width: 0; overflow-x: auto; }
-@media (max-width: 1100px) { .mood-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mood-grid { grid-template-columns: minmax(0, 1fr); } }
+.mood-movers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.mood-movers > div { min-width: 0; overflow-x: auto; }
+.mood-movers table { font-size: 13px; }
+.mood-core { color: var(--navy); }
+@media (max-width: 1100px) { .mood-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } .mood-grid, .mood-movers { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { .mood-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mood-t .stat-v { font-size: 19px; } }

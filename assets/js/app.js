@@ -364,7 +364,7 @@
         sub: '物理AI候选池 A 股 ' + L.tape.n + ' 只（核心 ' + L.tape.nCore + '、观察池 ' + L.tape.nWatch + '）· ' + L.tape.asOf + ' 收盘',
         tools: moodBadge(L.tape.today), body: '<div id="mood"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）',
         method: '范围：物理AI候选池中的 A 股，不含对照组。涨停、炸板、跌停按前复权日线的涨跌幅推算（与涨停价相差 0.2 个百分点以内算触及），主板 10%、创业板和科创板 20%、北交所 30%，上市前 5 个交易日不计；不是交易所逐笔数据，尾盘封板、盘中多次开板等细节看不出。' +
-          '封板率 = 涨停 ÷（涨停 + 炸板）。赚钱效应 = 昨日涨停股今天的涨跌幅（中位数、均值、翻红率即收红的比例）。晋级率 = 昨天 N 板的股票今天继续涨停的比例。板块强弱按产业链六个环节等权平均。' + L.tape.rule }) : '') +
+          '封板率 = 涨停 ÷（涨停 + 炸板）。赚钱效应 = 昨日涨停股今天的涨跌幅（中位数、均值、翻红率即收红的比例）。晋级率 = 昨天 N 板的股票今天继续涨停的比例。板块强弱按产业链六个环节等权平均。成交额 = 各股前复权收盘价 × 成交量之和（估算），与前 20 个交易日均值相比 ≥1.3 倍记放量、≤0.8 倍记缩量。相对大盘 = 候选池等权涨跌减中证全指涨跌；近 5 日为各股 5 日涨跌的平均减中证全指 5 日涨跌。' + L.tape.rule }) : '') +
       card({ title: '自选与标注', sub: '自选标的的表现和分析师标注；自选保存在本机浏览器', body: '<div id="watch"></div>' }) +
       card({ span: 8, title: '行业新闻', sub: '近 7 天',
         tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
@@ -390,16 +390,36 @@
     const parts = t.parts.map(x => x.t + ' ' + (x.p == null ? '无样本' : x.p)).join('；');
     return '<div class="mood-badge" style="--mc:' + MOOD_C[t.label] + '" title="情绪分构成（近 60 日分位）：' + esc(parts) + '"><span class="mood-l">' + esc(t.label) + '</span><span class="mood-s">情绪分 ' + t.score + '</span></div>';
   }
+  function moodMovers() {
+    const m = L.tape, s = m.series, since = s.length > 1 ? s[s.length - 2].d : m.asOf;
+    const news = name => L.news.filter(n => (n.tk || []).indexOf(name) > -1 && n.t.slice(0, 10) >= since);
+    const sg = v => (v == null ? '—' : '<span class="' + dir(v) + '">' + pct(v, 2) + '</span>');
+    const cols = [
+      { k: 'n', t: '公司', cls: 'strong nowrap', f: r => '<span class="' + (r.tier === 'core' ? 'mood-core' : '') + '" title="' + (r.tier === 'core' ? '核心指数成分' : '观察池') + '">' + esc(r.n) + '</span> <span class="muted">' + esc(r.c) + '</span>' },
+      { k: 'l', t: '环节', cls: 'nowrap muted' },
+      { k: 'chg', t: '涨跌', num: true, f: r => sg(r.chg) + (r.zt ? ' <span class="tag tag--now">涨停</span>' : r.zb ? ' <span class="tag">炸板</span>' : '') },
+      { k: 'vr', t: '量比', num: true, f: r => (r.vr == null ? '—' : '<span class="' + (r.vr >= 2 ? 'strong' : '') + '">' + r.vr.toFixed(2) + '</span>') },
+      { k: 'amt', t: '成交额', num: true, f: r => (r.amt == null ? '—' : r.amt.toFixed(1) + ' 亿') },
+      { k: 'nw', t: '相关新闻', f: r => { const ns = news(r.n); return ns.length ? ns.slice(0, 1).map(n => '<a href="' + esc(n.url) + '" target="_blank" rel="noopener" title="' + esc(n.t + ' ' + n.src) + '">' + esc(n.title.length > 22 ? n.title.slice(0, 22) + '…' : n.title) + '</a>').join('') : '<span class="muted">—</span>'; } }
+    ];
+    return '<div class="mood-movers"><div><div class="block-h">今日涨幅前 5</div>' + table(cols, m.movers.up) + '</div>' +
+      '<div><div class="block-h">今日跌幅前 5</div>' + table(cols, m.movers.down) + '</div></div>' +
+      '<p class="mood-parts">量比 = 今日成交量 ÷ 前 5 个交易日平均成交量，≥2 加粗；成交额由收盘价 × 成交量估算；相关新闻取前一交易日以来、标题点名该公司的新闻。</p>';
+  }
   function drawMood() {
     const m = L.tape, t = m.today, y = m.yday, s = m.series;
     const sg = v => (v == null ? '—' : '<span class="' + dir(v) + '">' + pct(v, 2) + '</span>');
     const dlt = (a, b, unit) => (a == null || b == null ? '' : ' <span class="muted">较前日 ' + (a - b > 0 ? '+' : '') + (Math.round((a - b) * 10) / 10) + (unit || '') + '</span>');
+    const rel = (v, l) => l + (v >= 0 ? '跑赢 ' : '跑输 ') + '<span class="' + dir(v) + '">' + Math.abs(v).toFixed(2) + '</span> 点';  /* 相对中证全指 */
     const tile = (l, v, sub) => '<div class="mood-t"><div class="stat-l">' + l + '</div><div class="stat-v">' + v + '</div><div class="stat-l">' + sub + '</div></div>';
     const me = t.me, pr = t.promo;
     const tiles = '<div class="mood-tiles">' +
-      tile('涨跌面', '<span class="up">' + t.adv + '</span> / <span class="down">' + t.dec + '</span>', '上涨占比 ' + (t.upRatio == null ? '—' : t.upRatio + '%') + dlt(t.upRatio, y.upRatio, ' 点') + '<br>等权平均 ' + sg(t.avg)) +
-      tile('涨停 / 跌停', '<span class="up">' + t.zt + '</span> / <span class="down">' + t.dt + '</span>', '炸板 ' + t.zb + ' 家<br>前日 ' + (y.zt == null ? '—' : y.zt + ' / ' + y.dt)) +
-      tile('封板率', t.seal == null ? '—' : t.seal + '%', '近 20 日平均 ' + (m.seal20 == null ? '—' : m.seal20 + '%') + '<br>' + (t.zt + t.zb ? '触及涨停 ' + (t.zt + t.zb) + ' 家' : '今天无人触及涨停')) +
+      tile('涨跌面', '<span class="up">' + t.adv + '</span> / <span class="down">' + t.dec + '</span>', '上涨占比 ' + (t.upRatio == null ? '—' : t.upRatio + '%') + '<br>前日 ' + (y.upRatio == null ? '—' : y.upRatio + '%')) +
+      tile('相对大盘', t.rel == null ? '—' : '<span class="' + dir(t.rel) + '">' + (t.rel > 0 ? '+' : '') + t.rel.toFixed(2) + '</span><small> 点</small>',
+        '等权 ' + sg(t.avg) + ' · 全指 ' + sg(t.bench) + '<br>' + (m.rel5 ? '近 5 日' + rel(m.rel5.rel, '') : '')) +
+      tile('成交额', t.amt == null ? '—' : Math.round(t.amt).toLocaleString() + ' 亿', (t.amtR == null ? '' : '20 日均值的 ' + t.amtR.toFixed(2) + ' 倍 · <b>' + (t.amtR >= 1.3 ? '放量' : t.amtR <= 0.8 ? '缩量' : '平量') + '</b>') +
+        '<br>前日 ' + (s.length > 1 && s[s.length - 2].amt != null ? Math.round(s[s.length - 2].amt).toLocaleString() + ' 亿' : '—') + ' ' + spark(s.map(x => x.amt), 64, 16, '近 20 日成交额')) +
+      tile('涨停 / 跌停', '<span class="up">' + t.zt + '</span> / <span class="down">' + t.dt + '</span>', '炸板 ' + t.zb + ' · 封板率 ' + (t.seal == null ? '—' : t.seal + '%') + '<br>封板率 20 日均 ' + (m.seal20 == null ? '—' : m.seal20 + '%')) +
       tile('连板高度', t.height ? t.height + ' 板' : '—', (m.ladder.length && m.ladder[0].h > 1 ? esc(m.ladder[0].names.slice(0, 3).map(x => x.n).join('、')) + (m.ladder[0].names.length > 3 ? ' 等 ' + m.ladder[0].names.length + ' 只' : '') : '今天没有连板股') + '<br>2 板以上 ' + t.ge2 + ' 只') +
       tile('赚钱效应', me ? sg(me.med) : '—', me ? '昨日涨停 ' + me.n + ' 只的今日中位数<br>均值 ' + sg(me.avg) + ' · 翻红率 ' + me.red + '%' : '昨天没有涨停股<br>无样本') +
       tile('晋级率', t.promoAll == null ? '—' : t.promoAll + '%', pr ? Object.keys(pr).filter(k => pr[k][1]).map(k => k + ' ' + pr[k][0] + '/' + pr[k][1]).join(' · ') + '<br>昨日涨停 ' + me.n + ' 只，今日再涨停 ' + me.again + ' 只' : '昨天没有涨停股<br>无样本') +
@@ -427,7 +447,7 @@
       '<div><div class="block-h">情绪走势（近 20 个交易日）</div><div class="chart" id="mood-chart" style="height:230px"></div>' + parts + '</div>' +
       '<div><div class="block-h">连板天梯</div>' + ladder + '</div>' +
       '<div><div class="block-h">板块强弱（产业链环节，等权）</div>' + layers + '</div>' +
-      '</div>';
+      '</div>' + (m.movers ? moodMovers() : '');
     mk('mood-chart', {
       grid: { left: 30, right: 34, top: 34, bottom: 24 }, legend: legend({ data: ['涨停', '炸板', '跌停', '情绪分'] }), tooltip: axisTip(),
       xAxis: catAxis(s.map(x => x.d.slice(5)), { axisLabel: Object.assign({ interval: 4 }, TXT) }),

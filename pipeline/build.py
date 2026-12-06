@@ -973,10 +973,10 @@ MOOD_RULE = ("情绪分 = 下列指标在近 60 个交易日中的分位（0–1
              "低于 20 为冰点，20–40 偏冷，40–60 中性，60–80 偏热，80 以上高潮。只反映物理AI候选池 A 股相对自身近期的冷热，不代表全市场。")
 
 
-def market_mood(pool: list[dict], px: dict, board: list[dict], show: int = 20, win: int = 60) -> dict:
+def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.DataFrame | None = None, show: int = 20, win: int = 60) -> dict:
     """首页“今日盘面”：物理AI候选池 A 股（不含对照组）的涨跌面、涨跌停、封板率、连板、赚钱效应、晋级率、情绪分和板块强弱。
     全部由前复权日线推算，口径同 limit_stats。"""
-    chg, up, touch, down, streak = {}, {}, {}, {}, {}
+    chg, up, touch, down, streak, vol, amt = {}, {}, {}, {}, {}, {}, {}
     meta = {}
     for p in pool:
         df = px.get(p["id"])
@@ -992,6 +992,9 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], show: int = 20, w
         touch[p["id"]] = ((d["high"] / prev - 1) >= lim) & ok
         down[p["id"]] = (r <= -lim) & ok
         streak[p["id"]] = u.astype(int).groupby((~u).cumsum()).cumsum()
+        if "volume" in d:
+            vol[p["id"]] = d["volume"]
+            amt[p["id"]] = d["close"] * d["volume"]   # 成交额估算：前复权收盘价 × 成交量
         meta[p["id"]] = p
     if len(chg) < 10:
         return {"ok": False}
@@ -1000,6 +1003,12 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], show: int = 20, w
     T = pd.DataFrame(touch).reindex(C.index).fillna(False).astype(bool)
     D = pd.DataFrame(down).reindex(C.index).fillna(False).astype(bool)
     S = pd.DataFrame(streak).reindex(C.index).fillna(0).astype(int)
+    V = pd.DataFrame(vol).reindex(C.index)
+    A = pd.DataFrame(amt).reindex(C.index)
+    AMT = A.where(C.notna()).sum(axis=1) / 1e8   # 候选池当日成交额（亿元）
+    BR = None
+    if bench_df is not None and len(bench_df) > 5:
+        BR = bench_df.set_index("date")["close"].pct_change().reindex(C.index)
     dates = C.index.tolist()
 
     def day(i: int) -> dict:
@@ -1012,6 +1021,12 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], show: int = 20, w
              "zt": zt, "zb": zb, "dt": dt_, "seal": r1(zt / (zt + zb) * 100, 0) if zt + zb else None,
              "height": int(S.iloc[i].max()), "ge2": int((S.iloc[i] >= 2).sum())}
         o["upRatio"] = r1(o["adv"] / n * 100, 1) if n else None
+        o["amt"] = r1(float(AMT.iloc[i]), 1)
+        past = AMT.iloc[max(0, i - 20):i]
+        o["amtR"] = r1(float(AMT.iloc[i] / past.mean()), 2) if len(past) >= 10 and past.mean() > 0 else None   # 较前 20 日均值的倍数
+        if BR is not None and pd.notna(BR.iloc[i]) and o["avg"] is not None:
+            o["bench"] = r1(float(BR.iloc[i]) * 100, 2)
+            o["rel"] = r1(o["avg"] - o["bench"], 2)
         if i > 0:
             yz = U.iloc[i - 1] & live
             m = int(yz.sum())
@@ -1086,10 +1101,30 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], show: int = 20, w
         if b.get("market") == "A股" and b.get("series"):
             sr = [v for v in b["series"] if v is not None]
             themes.append({"t": b["theme"], "day": b.get("day"), "d5": r1((sr[-1] / sr[-6] - 1) * 100, 2) if len(sr) > 5 else None})
+    # 近 5 日：候选池等权（各股 5 日涨跌的平均）对中证全指
+    rel5 = None
+    if BR is not None and BR.iloc[-5:].notna().all():
+        p5 = float(c5[C.iloc[-5:].notna().all()].mean()) * 100
+        b5 = float((1 + BR.iloc[-5:]).prod() - 1) * 100
+        rel5 = {"pool": r1(p5, 2), "bench": r1(b5, 2), "rel": r1(p5 - b5, 2)}
+    # 今日涨跌幅榜：涨幅、跌幅各前 5，附量比（今日成交量 ÷ 前 5 日均量）
+    ci = C.iloc[i].dropna()
+    def mover(sid: str) -> dict:
+        p = meta[sid]
+        vr = None
+        if sid in V:
+            pv = V[sid].iloc[max(0, i - 5):i].mean()
+            vr = r1(float(V[sid].iloc[i] / pv), 2) if pd.notna(pv) and pv > 0 and pd.notna(V[sid].iloc[i]) else None
+        return {"n": p["n"], "c": p["c"], "l": p.get("l"), "tier": p.get("tier"), "chg": r1(float(ci[sid]) * 100, 2), "vr": vr,
+                "amt": r1(float(A[sid].iloc[i]) / 1e8, 2) if sid in A and pd.notna(A[sid].iloc[i]) else None,
+                "zt": bool(U.iloc[i][sid]), "zb": bool(T.iloc[i][sid] and not U.iloc[i][sid])}
+    srt = ci.sort_values()
+    movers = {"up": [mover(x) for x in srt.index[::-1][:5]], "down": [mover(x) for x in srt.index[:5]]}
     tiers = [meta[s].get("tier") for s in C.columns]
     return {"ok": True, "asOf": today["d"], "n": today["n"], "nCore": tiers.count("core"), "nWatch": tiers.count("watch"),
             "today": today, "yday": {k: yday.get(k) for k in ("zt", "zb", "dt", "seal", "height", "upRatio", "score", "label", "promoAll")},
-            "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg")} | {"me": (o.get("me") or {}).get("med")} for o in series],
+            "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg", "amt", "amtR", "rel")} | {"me": (o.get("me") or {}).get("med")} for o in series],
+            "rel5": rel5, "movers": movers,
             "seal20": r1(sum(o["seal"] for o in series if o.get("seal") is not None) / max(1, sum(o.get("seal") is not None for o in series)), 0),
             "ladder": lad, "broke": broke, "down": dts, "layers": layers, "themes": themes, "rule": MOOD_RULE}
 
@@ -1316,7 +1351,7 @@ def main() -> None:
 
     # 打板统计
     limits = limit_stats(pool, px)
-    mood = market_mood(pool, px, board)
+    mood = market_mood(pool, px, board, bench.get("A股"))
 
     # 4. 近一月涨跌排行
     rankings = {}
