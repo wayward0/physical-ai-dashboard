@@ -34,6 +34,7 @@ import akshare as ak  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import ifind  # noqa: E402
+import iwencai  # noqa: E402
 import scan  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -72,15 +73,16 @@ def _env() -> dict:
             if "=" in line and not line.strip().startswith("#"):
                 k, v = line.split("=", 1)
                 cfg[k.strip()] = v.strip()
-    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("DASHSCOPE_", "LLM_"))})
+    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("DASHSCOPE_", "LLM_", "IWENCAI_"))})
     return cfg
 
 
 ENV = _env()
 LLM_KEY = ENV.get("DASHSCOPE_API_KEY", "")
-LLM_BASE = ENV.get("LLM_BASE_URL", "https://coding.dashscope.aliyuncs.com/v1")
-LLM_MODEL = ENV.get("LLM_MODEL", "qwen3.7-plus")
+LLM_BASE = ENV.get("LLM_BASE_URL", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")   # 阿里云百炼 Token Plan
+LLM_MODEL = ENV.get("LLM_MODEL", "qwen3.6-flash")
 LLM_STATE = {"ok": False, "model": LLM_MODEL, "note": "未配置密钥" if not LLM_KEY else ""}
+IW_OK = iwencai.configure(ENV, CACHE)
 MARKETS = ["全球", "美股", "港股", "A股"]
 
 
@@ -408,7 +410,7 @@ def llm_annotate(titles: list[str]) -> dict[str, dict]:
         for i in range(0, len(todo), 30):
             batch = todo[i:i + 30]
             body = {
-                "model": LLM_MODEL, "temperature": 0, "response_format": {"type": "json_object"},
+                "model": LLM_MODEL, "temperature": 0, "response_format": {"type": "json_object"}, "enable_thinking": False,   # 标注不需要推理过程
                 "messages": [
                     {"role": "system", "content": "你是严谨的财经新闻标注员，只输出 JSON。"},
                     {"role": "user", "content": LLM_PROMPT + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(batch))},
@@ -507,6 +509,23 @@ def fetch_news(pool: list[dict]) -> list[dict]:
     if fails:
         ISSUES.append(f"东方财富个股新闻有 {fails} 只取数失败")
 
+    # 问财新闻检索：主题词进行业新闻；重点公司名只进事件扫描的原始池（RAW）
+    if IW_OK:
+        focus = json.loads((HERE / "events.json").read_text(encoding="utf-8")).get("focus", [])
+        since = (dt.date.today() - dt.timedelta(days=14)).isoformat()
+        for q, to_news in [(t, True) for t in IW_THEMES] + [(f"{c} 发布", False) for c in focus]:
+            try:
+                for x in iwencai.cached_search(q, "news", 8):   # 每天两次定时更新各刷新一次
+                    if x["t"][:10] < since:
+                        continue
+                    src = "问财·" + (x["src"] or "新闻")
+                    scan.RAW.append({"t": x["t"], "title": x["title"], "src": src, "url": x["url"], "kind": "flash"})
+                    if to_news:
+                        add(x["title"], x["t"], src, x["url"], "国内", text=x["title"] + " " + x["summary"])
+                time.sleep(PAUSE)
+            except Exception as e:
+                ISSUES.append(f"问财新闻检索“{q}”失败（{e if isinstance(e, iwencai.QuotaError) else type(e).__name__}）")
+
     # RSS：国内科技媒体，海外公司官方博客和 IEEE Spectrum 机器人频道
     feeds = [
         ("36氪", "https://www.36kr.com/feed", "国内", KEY_CN),
@@ -543,6 +562,59 @@ def fetch_news(pool: list[dict]) -> list[dict]:
         newest = pd.to_datetime(out[0]["t"])
         out = [x for x in out if (newest - pd.to_datetime(x["t"])).days <= 7]
     return out[:60]
+
+
+IW_THEMES = ["世界模型", "物理AI", "具身智能", "人形机器人", "端到端智能驾驶"]
+
+
+def fetch_research(pool: list[dict]) -> dict:
+    """问财：近 90 天的主题研报；A 股公司公告与投资者关系活动记录（调研纪要）里提到主题的段落。"""
+    res = {"ok": False, "reports": [], "notices": [], "rule": ""}
+    if not IW_OK:
+        res["note"] = "未配置问财密钥"
+        return res
+    since = (dt.date.today() - dt.timedelta(days=90)).isoformat()
+    names = {p["c"]: p["n"] for p in pool if p["m"] == "A股"}
+    in_pool = set(names.values())
+    reps, nots, fails, last = {}, {}, 0, ""
+    jobs = [(q, "report") for q in IW_THEMES] + [(q, ch) for ch in ("announcement", "investor") for q in IW_THEMES + ["机器人"]]
+    for q, ch in jobs:
+        try:
+            for x in iwencai.cached_search(q, ch, 20):   # 研报和公告一天刷新一次
+                if x["t"][:10] < since or not x["uid"]:
+                    continue
+                if ch == "report":
+                    if x["uid"] not in reps:
+                        reps[x["uid"]] = x | {"q": q}
+                    continue
+                if not KEY_CN.search(x["title"] + x["summary"]):   # 命中段落里要真的提到主题
+                    continue
+                co = next((n for c, n in x["stocks"] if c in names), "") or next((n for c, n in x["stocks"] if n), "")
+                head = re.split(r"[：:]", x["title"], 1)
+                co = co or (head[0].strip() if len(head) == 2 and len(head[0].strip()) <= 12 else "")
+                if not co:
+                    continue
+                # 同一家公司同类文件的不同版本（申报稿、上会稿、注册稿等）只留最新一份
+                key = (co, ch, re.sub(r"[（(][^）)]*[）)]|\d+|\s", "", head[-1])[:16])
+                old = nots.get(key)
+                if old is None or x["t"] > old["t"]:
+                    nots[key] = x | {"q": q, "co": co, "kind": "公告" if ch == "announcement" else "调研", "pool": co in in_pool}
+            time.sleep(PAUSE)
+        except Exception as e:
+            fails += 1
+            last = str(e) if isinstance(e, iwencai.QuotaError) else type(e).__name__
+    if fails:
+        ISSUES.append(f"问财研报 / 公告检索有 {fails} 次失败（{last}）")
+    if iwencai.STATE["quota_out"]:
+        ISSUES.append("问财今日额度已用完，研报、公告和问财新闻沿用缓存")
+    keep = ("t", "title", "url", "summary", "q")
+    res["reports"] = [{k: x[k] for k in keep} | {"org": x["org"], "author": x["author"]} for x in sorted(reps.values(), key=lambda x: x["t"], reverse=True)][:40]
+    res["notices"] = [{k: x[k] for k in keep} | {"co": x["co"], "kind": x["kind"], "pool": x["pool"]} for x in sorted(nots.values(), key=lambda x: x["t"], reverse=True)][:40]
+    res["ok"] = bool(res["reports"] or res["notices"])
+    res["rule"] = ("用同花顺问财综合检索。研报：按“" + "、".join(IW_THEMES) + "”分别检索，各取相关度最高的 30 段，保留近 90 天、同一篇去重。"
+                   "公告与调研：再加“机器人”一词，检索 A 股公司公告和投资者关系活动记录，只留命中段落提到主题关键词的，同一公司同类文件的不同版本只留最新一份；"
+                   "标“池内”的是标的池里的公司。检索按相关度而不是时间排序，所以不是近 90 天的全部文件。摘要是命中的段落，不是全文概括。")
+    return res
 
 
 def fetch_sentiment_cn(pool: list[dict]) -> dict:
@@ -1391,10 +1463,14 @@ def main() -> None:
     # 5. 新闻与舆情
     news, cn, hn = [], {"hot": [], "xq": [], "hotTotal": 0}, {"weeks": [], "series": [], "top": []}
     moods = {"cn": None, "ov": None}
+    research = {"ok": False, "reports": [], "notices": [], "rule": ""}
     if not args.skip_social:
         print("抓取新闻…", flush=True)
         news = fetch_news(pool)
         print(f"  {len(news)} 条", flush=True)
+        print("检索研报与公告（问财）…", flush=True)
+        research = fetch_research(pool)
+        print(f"  研报 {len(research['reports'])} 篇，公告 {len(research['notices'])} 条", flush=True)
         print("抓取舆情…", flush=True)
         cn = fetch_sentiment_cn(pool)
         hn = fetch_hn()
@@ -1595,7 +1671,7 @@ def main() -> None:
 
     # 打板统计
     limits = limit_stats(pool, px)
-    mood = tape_extras(market_mood(pool, px, board, bench.get("A股")), pool)
+    tape = tape_extras(market_mood(pool, px, board, bench.get("A股")), pool)
 
     # 4. 近一月涨跌排行
     rankings = {}
@@ -1649,9 +1725,10 @@ def main() -> None:
         "screen": {"dropped": dropped, "all": screen},
         "rankings": rankings,
         "limits": limits,
-        "tape": mood,   # 首页“今日盘面”（"mood" 已被舆情占用）
+        "tape": tape,   # 首页“今日盘面”（"mood" 已被舆情占用）
         "calendar": cal,
         "news": news,
+        "research": research,
         "cn": cn,
         "hn": hn,
         "mood": moods,
