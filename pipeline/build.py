@@ -1470,6 +1470,14 @@ def main() -> None:
         print(f"  {len(news)} 条", flush=True)
         print("检索研报与公告（问财）…", flush=True)
         research = fetch_research(pool)
+        if not research["ok"]:   # 问财额度用完且没有缓存时，沿用上一次生成的结果
+            try:
+                prev = json.loads((ROOT / "assets" / "js" / "live.js").read_text(encoding="utf-8").split("=", 1)[1].rstrip().rstrip(";")).get("research") or {}
+                if prev.get("ok"):
+                    research = prev | {"stale": True}
+                    ISSUES.append("问财研报与公告本次没有取到，沿用上一次的结果")
+            except Exception:
+                pass
         print(f"  研报 {len(research['reports'])} 篇，公告 {len(research['notices'])} 条", flush=True)
         print("抓取舆情…", flush=True)
         cn = fetch_sentiment_cn(pool)

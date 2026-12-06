@@ -239,5 +239,92 @@
     { c: '亏损、覆盖机构少于 3 家，或港股、美股', m: '市销率 TTM', src: 'iFinD' }
   ];
 
+  /* 4.3 分形态硬指标：每个数字附出处；只收打开核对过的来源。mode：max 画“截至当时最好”，min 画“截至当时最低”，bar 画柱状 */
+  D.formMetrics = [
+    { id: 'fm-hum-price', form: '人形本体', title: '人民币起售价', unit: '万元', mode: 'min',
+      pts: [
+        { n: '宇树 G1', d: '2024-05', v: 9.9, src: '路透', url: 'https://www.aol.com/chinas-unitree-prices-humanoid-robot-094805849.html' },
+        { n: '优必选 天工行者', d: '2025-03', v: 29.9, src: '南方都市报', url: 'https://m.mp.oeeee.com/a/BAAFRD0000202503131059251.html' },
+        { n: '宇树 R1', d: '2025-07', v: 3.99, src: '路透', url: 'https://www.aol.com/chinas-unitree-prices-humanoid-robot-094805849.html' },
+        { n: '智元 灵犀X2 青春版', d: '2025-08', v: 9.8, src: '中新经纬', url: 'https://www.jwview.com/jingwei/html/m/08-18/628688.shtml' },
+        { n: '宇树 R1 降价', d: '2026-06', v: 2.99, src: '新浪财经', url: 'https://finance.sina.cn/stock/jdts/2026-06-24/detail-iniepkru2973446.d.html' },
+        { n: '优必选 U1 Lite', d: '2026-06', v: 11.98, src: '21世纪经济报道', url: 'https://wap.stockstar.com/detail/IG2026070100016465' }
+      ],
+      note: '只画人民币标价。海外：1X NEO 预订价 2 万美元（2025.10，Fortune）；特斯拉 Optimus 只有目标价，量产后 2 万美元以下（马斯克表态，未发售）。' },
+    { id: 'fm-hum-ship', form: '人形本体', title: '宇树人形机器人年销量', unit: '台', mode: 'bar',
+      pts: [
+        { n: '2023', d: '2023', v: 5, src: '钛媒体（招股书解读）', url: 'https://www.tmtpost.com/8108156.html' },
+        { n: '2024', d: '2024', v: 412, src: '钛媒体（招股书解读）', url: 'https://www.tmtpost.com/8108156.html' },
+        { n: '2025', d: '2025', v: 5215, src: '钛媒体（招股书解读）', url: 'https://www.tmtpost.com/8108156.html' }
+      ],
+      note: '全行业 2025 年出货量各家口径不一：Omdia 约 1.3 万台（证券时报），IDC 约 1.8 万台（经济观察网）；TrendForce 预计 2026 年超过 5 万台。优必选 2025 年全尺寸人形销量 1079 台（年报）；智元累计下线 2026 年 3 月达 1 万台（官网）。' },
+    { id: 'fm-vla', form: '机器人基础模型（VLA）', title: 'LIBERO 平均成功率', unit: '%', mode: 'max',
+      pts: [
+        { n: 'OpenVLA', d: '2024-06', v: 76.5, src: 'OpenVLA-OFT 论文', url: 'https://arxiv.org/html/2502.19645' },
+        { n: 'π0', d: '2024-10', v: 94.2, src: 'OpenVLA-OFT 论文（第三方复测）', url: 'https://arxiv.org/html/2502.19645' },
+        { n: 'π0-FAST', d: '2025-01', v: 85.5, src: 'OpenVLA-OFT 论文（第三方复测）', url: 'https://arxiv.org/html/2502.19645' },
+        { n: 'OpenVLA-OFT', d: '2025-02', v: 97.1, src: 'OpenVLA-OFT 论文', url: 'https://arxiv.org/html/2502.19645' },
+        { n: 'GR00T N1', d: '2025-03', v: 93.9, src: 'X-VLA 论文（第三方复测）', url: 'https://arxiv.org/html/2510.10274v1' },
+        { n: 'π0.5', d: '2025-04', v: 96.85, src: 'openpi GitHub', url: 'https://github.com/Physical-Intelligence/openpi/blob/main/examples/libero/README.md' },
+        { n: 'SmolVLA', d: '2025-06', v: 87.3, src: 'SmolVLA 论文', url: 'https://arxiv.org/html/2506.01844v1' },
+        { n: 'SimpleVLA-RL', d: '2025-09', v: 99.1, src: 'SimpleVLA-RL 论文', url: 'https://arxiv.org/html/2509.09674' },
+        { n: 'X-VLA', d: '2025-10', v: 98.1, src: 'X-VLA 论文', url: 'https://arxiv.org/html/2510.10274v1' }
+      ],
+      note: 'LIBERO 是仿真基准，2025 年起已接近饱和（96% 以上），各家微调方式和输入不同，只能看大致趋势；真实场景能力差距更大。谷歌 Gemini Robotics 未报告 LIBERO 分数。' },
+    { id: 'fm-rt-week', form: '端到端智驾 / Robotaxi', title: 'Robotaxi 每周单量', unit: '万单/周', mode: 'lines',
+      series: [
+        { name: 'Waymo', pts: [
+          { n: 'Waymo', d: '2024-05', v: 5, src: 'TechCrunch', url: 'https://techcrunch.com/2026/03/27/waymo-skyrocketing-ridership-in-one-chart/' },
+          { n: 'Waymo', d: '2024-08', v: 10, src: 'TechCrunch', url: 'https://techcrunch.com/2024/08/20/waymo-is-now-giving-100000-robotaxi-rides-week' },
+          { n: 'Waymo', d: '2024-10', v: 15, src: 'Forbes（Alphabet 财报会）', url: 'https://www.forbes.com.au/news/innovation/waymo-logging-150000-robotaxi-rides-and-1-million-miles-a-week/' },
+          { n: 'Waymo', d: '2025-02', v: 20, src: 'TechCrunch', url: 'https://techcrunch.com/2025/02/27/waymo-has-doubled-its-weekly-robotaxi-rides-in-less-than-a-year/' },
+          { n: 'Waymo', d: '2025-04', v: 25, src: 'Entrepreneur', url: 'https://www.entrepreneur.com/business-news/waymo-reports-robotaxis-are-booked-250000-times-a-week/490644' },
+          { n: 'Waymo', d: '2026-02', v: 40, src: 'Fortune', url: 'https://fortune.com/2026/10/30/waymo-126-billion-alphabet-372-million-2-05-billion-google/' },
+          { n: 'Waymo', d: '2026-03', v: 50, src: 'TechCrunch', url: 'https://techcrunch.com/2026/03/27/waymo-skyrocketing-ridership-in-one-chart/' },
+          { n: 'Waymo', d: '2026-09', v: 50, src: 'TechCrunch', url: 'https://techcrunch.com/2026/09/24/waymo-is-scaling-fast-heres-what-the-fleet-data-shows/' }
+        ] },
+        { name: '萝卜快跑', pts: [
+          { n: '萝卜快跑', d: '2025-10', v: 25, src: '百度 2025Q3 财报', url: 'https://www.sec.gov/Archives/edgar/data/1329099/000119312525285391/d52736dex991.htm' },
+          { n: '萝卜快跑', d: '2025-12', v: 30, src: '百度 2025Q4 财报', url: 'https://www.sec.gov/Archives/edgar/data/1329099/000119312526076505/d117608dex991.htm' },
+          { n: '萝卜快跑', d: '2026-03', v: 35, src: '百度 2026Q1 财报', url: 'https://www.sec.gov/Archives/edgar/data/1329099/000119312526228123/d156481dex991.htm' }
+        ] }
+      ],
+      note: 'Waymo 为付费单量；萝卜快跑为全无人运营单量（周峰值）。萝卜快跑 2026Q2 财报会称因部分城市监管调整，单季降到约 100 万单，之后的财报不再披露单量。' },
+    { id: 'fm-rt-fleet', form: '端到端智驾 / Robotaxi', title: 'Robotaxi 车队规模', unit: '辆', mode: 'lines',
+      series: [
+        { name: 'Waymo', pts: [
+          { n: 'Waymo', d: '2025-05', v: 1500, src: 'Waymo 博客', url: 'https://waymo.com/blog/2025/05/scaling-our-fleet-through-us-manufacturing' },
+          { n: 'Waymo', d: '2025-12', v: 3067, src: 'TechCrunch（NHTSA 数据）', url: 'https://techcrunch.com/2026/03/27/waymo-skyrocketing-ridership-in-one-chart/' },
+          { n: 'Waymo', d: '2026-09', v: 4000, src: 'TechCrunch（估计）', url: 'https://techcrunch.com/2026/09/24/waymo-is-scaling-fast-heres-what-the-fleet-data-shows/', approx: true }
+        ] },
+        { name: '小马智行', pts: [
+          { n: '小马智行', d: '2023-12', v: 252, src: '小马智行港股招股文件', url: 'https://www.sec.gov/Archives/edgar/data/1969302/000110465925100645/tm2527562d1_ex99-1.htm' },
+          { n: '小马智行', d: '2024-12', v: 270, src: '小马智行港股招股文件', url: 'https://www.sec.gov/Archives/edgar/data/1969302/000110465925100645/tm2527562d1_ex99-1.htm' },
+          { n: '小马智行', d: '2025-11', v: 961, src: '小马智行 2025Q3 财报', url: 'https://www.sec.gov/Archives/edgar/data/1969302/000110465925115594/tm2532036d1_ex99-1.htm' },
+          { n: '小马智行', d: '2026-03', v: 1446, src: '小马智行 2025Q4 财报', url: 'https://www.sec.gov/Archives/edgar/data/1969302/000110465926034888/tm269906d1_ex99-1.htm' },
+          { n: '小马智行', d: '2026-06', v: 1975, src: '小马智行 2026Q2 财报', url: 'https://www.sec.gov/Archives/edgar/data/1969302/000110465926098113/tm2623382d1_ex99-1.htm' },
+          { n: '小马智行', d: '2026-09', v: 2768, src: '小马智行 2026Q3 财报', url: 'https://www.sec.gov/Archives/edgar/data/1969302/000110465926129308/tm2629888d1_ex99-1.htm' }
+        ] },
+        { name: '文远知行', pts: [
+          { n: '文远知行', d: '2025-10', v: 750, src: '文远知行 2025Q3 财报', url: 'https://www.sec.gov/Archives/edgar/data/1867729/000117184325007506/exh_991.htm' },
+          { n: '文远知行', d: '2026-03', v: 1125, src: '文远知行 2025 年报', url: 'https://www.sec.gov/Archives/edgar/data/1867729/000110465926033075/tm269345d1_ex99-1.htm' },
+          { n: '文远知行', d: '2026-04', v: 1300, src: '文远知行 2026Q1 财报', url: 'https://www.sec.gov/Archives/edgar/data/1867729/000110465926059704/tm2614059d1_ex99-1.htm' },
+          { n: '文远知行', d: '2026-07', v: 1800, src: '文远知行 2026Q2 财报', url: 'https://www.sec.gov/Archives/edgar/data/1867729/000110465926094852/tm2622690d1_ex99-1.htm' },
+          { n: '文远知行', d: '2026-10', v: 2300, src: '文远知行 2026Q3 财报', url: 'https://www.sec.gov/Archives/edgar/data/1867729/000110465926130438/tm2630019d1_ex99-1.htm' }
+        ] }
+      ],
+      note: 'Waymo 没有定期公布车队数：2025.12 来自 NHTSA 数据，2026.09 为 TechCrunch 估计（虚线圈）。小马智行 2026.03 起为“已生产 Robotaxi 数”。特斯拉未公布 Robotaxi 车队和单量。' },
+    { id: 'fm-fsd', form: '端到端智驾 / Robotaxi', title: '特斯拉 FSD（有监督）累计里程', unit: '亿英里', mode: 'max', labV: true,
+      pts: [
+        { n: '2024.10', d: '2024-10', v: 20, src: '特斯拉 2024Q3 股东信', url: 'https://www.sec.gov/Archives/edgar/data/1318605/000162828024043432/exhibit.htm' },
+        { n: '2025.01', d: '2025-01', v: 30, src: '特斯拉 2024Q4 股东信', url: 'https://www.sec.gov/Archives/edgar/data/1318605/000162828025002993/exhibit991.htm' },
+        { n: '2026.01', d: '2026-01', v: 70, src: 'Carscoops', url: 'https://www.carscoops.com/2026/05/tesla-fsd-unsupervised-threshold/' },
+        { n: '2026.03', d: '2026-03', v: 80, src: 'Interesting Engineering', url: 'https://interestingengineering.com/transportation/tesla-full-self-driving-reaches-8-billion-milestone' },
+        { n: '2026.05', d: '2026-05', v: 100.3, src: 'Carscoops（特斯拉安全页）', url: 'https://www.carscoops.com/2026/05/tesla-fsd-unsupervised-threshold/' },
+        { n: '2026.11', d: '2026-11', v: 170, src: 'TeslaNorth（特斯拉安全页）', url: 'https://teslanorth.com/2026/11/02/fsd-fleet-17-billion-miles/' }
+      ],
+      note: '2025 年以后的数字多为媒体读取特斯拉官网实时计数。截至 2026Q3，Robotaxi 无人监督累计里程近 200 万英里（股东信）。' }
+  ];
+
   window.DASH = D;
 })();
