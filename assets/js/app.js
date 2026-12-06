@@ -28,7 +28,7 @@
   const savedSel = store.get('pai.sel', null);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsMore: false, resTab: '研报', resMore: false, calRegion: '全部',
-    track: '全部', region: '全部', playerMore: false, tlLane: '全部',
+    track: '全部', region: '全部', playerMore: false, tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
     win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '全部', poolMore: false,
@@ -569,11 +569,7 @@
       '<li>2 分和 4 分取相邻两档之间。可交互性和商业化程度两个轴按可观察的事实分档，例如是否量产装车、是否公开订阅。</li></ul>';
 
     /* 限制与指标的对应：能用 4.3 的哪条曲线观察 */
-    const limMetric = h => (/实时/.test(h) ? '帧率' : '');
-    const limits = '<ol class="limits">' + D.limits.map((l, i) => { const m = limMetric(l.h);
-      return '<li><span class="i">0' + (i + 1) + '</span><div><b>' + esc(l.h) + '</b>' + (m ? '<span class="tag tag--blue fr-tag">对应上方「' + m + '」图</span>' : '') + '<p>' + esc(l.p) + '</p></div></li>'; }).join('') + '</ol>';
-    const vidExtra = '<div class="block-h" style="margin-top:18px">五个已被公开承认的限制</div>' + limits +
-      '<details class="fr-more"><summary>全部产品参数（' + D.products.length + ' 款）</summary>' + prodTbl + '</details>';
+    const vidExtra = '<details class="fr-more"><summary>全部产品参数（' + D.products.length + ' 款）</summary>' + prodTbl + '</details>';
     const FORMS = [
       { title: '世界模型', sub: '可交互的视频世界模型：画面能保持一致多久、每秒能跑多少帧', fm: ['fm-cons', 'fm-fps'], extra: vidExtra,
         src: '各公司发布材料、《世界模型信息搜集》；限制来自 36氪、东吴证券、OpenAI 页面' },
@@ -582,9 +578,8 @@
       { title: '人形机器人', sub: '大脑看机器人基础模型（VLA）的任务成功率，本体看价格降到多少', fm: ['fm-vla', 'fm-hum-price'],
         src: '各模型论文与代码仓库；路透、南方都市报、中新经纬、新浪财经、21世纪经济报道' }
     ];
-    const fmById = id => fmPanels().find(f => f.id === id);
     const formSec = F => { const ps = F.fm.map(fmById).filter(Boolean);
-      return '<section class="fs-sec"><h3>' + esc(F.title) + '<small>' + esc(F.sub) + '</small></h3>' +
+      return '<section class="fs-sec"><p class="fs-sub">' + esc(F.sub) + '</p>' +
         '<div class="fs-kpis">' + [].concat.apply([], ps.map(fmKpi)).map(k => '<div class="fs-k"><span>' + esc(k.lab) + '</span><b>' + esc(k.v) + '</b><small>' + esc(k.who) + '</small></div>').join('') + '</div>' +
         '<div class="fr-grid" style="--n:' + ps.length + '">' + ps.map(f => f.html).join('') + '</div>' + (F.extra || '') + '</section>'; };
 
@@ -597,7 +592,7 @@
           method: '节点来自三部分：人工整理的技术节点（pipeline/techchain.json，每条附出处，未能核实的不写）、事件库里该公司的事件（日期相差 3 天以内视为同一节点）、催化日历里尚未发生的事件。事件库包括每日自动扫描收录的新事件。“产业链影响”不靠人工指定相关股票：取这家公司全部事件（含未通过筛选的），计算 A 股候选池各产业链环节成分的平均超额收益，看它的发布主要传导到哪一环；样本只含做事件回溯的成分（核心指数成分、研报点名和对照组）。“市场概念板块”取同花顺概念指数，相对中证全指的超额，只代表市场炒作口径。合作方只收有公开出处的。' }) : '') +
       card({ no: '4.2', title: '路线格局', sub: '主要技术路线谁在做：重点公司深色为主力、浅色为布局，点击看 4.1；其他机构只收 2025 年 12 月以后发布或更新的模型', body: '<div id="rm-map"></div>', manual: D.asOf,
         src: '《世界模型信息搜集》表 3、各公司发布材料、研究笔记', method: '只列主要路线：按“预测什么”划分的世界模型路线中，物理仿真和语言 / 环境两条目前样本很少，不展示。标“相邻”的三条不是世界模型，但重点公司在做、事件库里也有对应事件。重点公司的路线判断来自 pipeline/techchain.json。其他机构来自人工整理的模型版图，属于重点公司的模型不重复列出；路线带 * 的不在《世界模型信息搜集》表 3 中，为初步归类，待核对。' }) +
-      card({ no: '4.3', title: '能力前沿', sub: '三大形态各看两个硬指标：世界模型、自动驾驶、人形机器人', body: FORMS.map(formSec).join(''), manual: D.asOf,
+      card({ no: '4.3', title: '能力前沿', sub: '选一个形态，看它的当前前沿和两个硬指标', tools: seg('frForm', FORMS.map(F => F.title), state.frForm, '形态'), body: '<div id="front"></div>', manual: D.asOf,
         src: FORMS.map(F => F.title + '：' + F.src).join('；'),
         method: '各形态衡量能力的口径不同，分开画。只画打开核对过出处的数字，口径冲突的在图下说明；悬停数据点看具体来源。实心点表示刷新了当时的纪录。' }) +
       card({ no: '4.4', title: '行业关键节点', sub: '重点公司的节点已在 4.1，这里是其他机构与学术界的里程碑，按时间倒序', tools: seg('tlLane', ['全部', '学术', '产品', '资本'], state.tlLane, '类别'),
@@ -605,7 +600,8 @@
       '</div>';
     if (T) drawTechCo();
     drawRouteMap();
-    FORMS.forEach(F => F.fm.forEach(id => drawMetric(fmById(id))));
+    FRONT = { forms: FORMS, sec: formSec };
+    drawFront();
     drawKtl();
   }
 
@@ -680,6 +676,15 @@
     });
     return FM;
   }
+  const fmById = id => fmPanels().find(f => f.id === id);
+  /* 能力前沿：三选一，只画选中的形态 */
+  let FRONT = null;
+  function drawFront() {
+    const F = FRONT.forms.find(x => x.title === state.frForm) || FRONT.forms[0];
+    $('#front').innerHTML = FRONT.sec(F);
+    F.fm.forEach(id => drawMetric(fmById(id)));
+  }
+  on.frForm = drawFront;
   /* 每张形态卡片顶部的“当前前沿”数字 */
   function fmKpi(f) {
     const fmt = v => (Math.abs(v) >= 1000 ? v.toLocaleString() : String(v));
