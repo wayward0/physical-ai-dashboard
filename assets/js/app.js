@@ -28,14 +28,14 @@
   const savedSel = store.get('pai.sel', null);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsMore: false, resTab: '研报', resMore: false, calRegion: '全部',
-    track: '全部', region: '全部', playerMore: false, tlLane: '全部', frForm: '世界模型',
+    tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
-    win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '全部', poolMore: false,
+    win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '核心指数', poolMore: false,
     sel: Array.isArray(savedSel) && savedSel.every(i => L.pool[i]) && savedSel.length ? savedSel : defaultSel(),
     cell: null, techCo: (L.tech && L.tech.companies[0] && L.tech.companies[0].co) || '', techWin: '1D', techProd: null
   };
-  const sorts = { fin: { k: 'rev', d: -1 } };
+  const sorts = { fin: { k: 'rev', d: -1 }, pool: { k: 'ord', d: 1 } };
   let RUBRIC = '';      /* 模型评判标准：在技术演进页生成，放到“方法与来源”页 */
   const on = {};        /* 分段按钮回调 */
   const redraw = {};    /* 表格排序回调 */
@@ -859,79 +859,57 @@
 
   /* ───────────── 2 企业与产业链 ───────────── */
   function renderChain(el) {
-    const veh = '<div class="veh"><div class="veh-row head"><span>企业</span><span>系统</span><div class="steps-h">' + D.vehicleStages.map(s => '<span>' + s + '</span>').join('') + '</div><span>进展</span></div>' +
-      D.vehicles.map(v => '<div class="veh-row"><b>' + esc(v.n) + '</b><span>' + esc(v.sys) + '</span>' +
-        '<div class="steps" role="img" aria-label="当前阶段：' + D.vehicleStages[v.stage] + '">' + D.vehicleStages.map((s, i) => '<i class="' + (i <= v.stage ? 'on' : '') + '"></i>').join('') + '</div>' +
-        '<span class="veh-note">' + esc(v.note) + '</span></div>').join('') + '</div>';
-
-    const vevs = (typeof EVS === 'function' ? EVS() : []).filter(x => x.e.type === '车端量产或推送').reverse();
-    const vlist = vevs.length ? '<div class="block-h" style="margin-top:18px">事件库里的量产与推送事件（含每日自动收录）</div>' + table([
-      { k: 'd', t: '日期', cls: 'tnum nowrap muted', f: x => esc(x.e.d) }, { k: 'co', t: '公司', cls: 'nowrap', f: x => esc(x.e.co || '') },
-      { k: 'n', t: '事件', f: x => gradeTag(x.e.grade) + esc(x.e.name) + (x.e.auto ? ' <span class="auto-tag">自动</span>' : '') },
-      { k: 'r', t: 'A 股成分 5D', num: true, f: x => { const a = x.e.agg && x.e.agg['A股']; return a && a.d5 != null ? '<span class="' + dir(a.d5) + '">' + pct(a.d5) + '</span>' : '—'; } }
-    ], vevs) : '';
-    el.innerHTML = pageHead('03', '企业与产业链', '产业链上有哪些公司、谁在真做', '先看产业链六个环节和对应标的，再看重点公司在产业链上的位置，最后是车端量产进度和其他代表企业。') +
+    el.innerHTML = pageHead('03', '企业与产业链', '产业链上有哪些公司、谁在真做', '先看产业链六个环节：各有多少标的、最近涨跌、重点公司布局在哪；再在标的池里按环节、市场和分层筛选。') +
       '<div class="grid">' +
-      card({ no: '3.1', title: '产业链分层', sub: '六个环节的代表公司和标的池内的数量；点击环节可筛选下方标的', body: '<div class="chain" id="chain-flow"></div>', src: '券商研报的产业链梳理；数量按标的池统计' }) +
-      card({ no: '3.2', id: 'stocks-card', title: '标的池', sub: '核心指数成分、观察池和对照组；指数成分和事件回溯都从这里取标的',
-        body: '<div id="stocks"></div>', demo: 'live', src: '成分依据券商研报的相关标的名单；最新涨跌来自新浪财经', method: '候选来源：' + ((L.universe && L.universe.official) || []).join('、') + '的成分，券商研报点名的公司，以及人工补充的美股机器人公司。分层规则见总览“指数看板”。每只标的对应的研报见下方“标的入选依据”。' }) +
-      (L.tech ? card({ no: '3.3', title: '重点公司在产业链上的位置', sub: '每家公司覆盖哪几个环节；点公司名看它的技术链', body: '<div id="tc-pos"></div>', src: '公司发布材料（pipeline/techchain.json）' }) : '') +
-      card({ no: '3.4', title: '车端量产进度', sub: '世界模型从发布到装车走到了哪一步', body: veh + vlist, src: '公司发布材料；阶段划分为本看板判断；下表来自事件库' }) +
-      card({ no: '3.5', title: '其他代表企业', sub: '重点公司以外的世界模型布局', body: '<div id="players"></div>', src: '公司发布材料、《世界模型信息搜集》' }) +
+      card({ no: '3.1', title: '产业链地图', sub: '六个环节的标的数量、A 股成分近期表现、代表标的和重点公司布局；点环节名筛选下方标的池', body: '<div class="chain" id="chain-flow"></div>', demo: 'live',
+        src: '券商研报的产业链梳理；涨跌来自新浪财经；重点公司布局来自公司发布材料（pipeline/techchain.json）',
+        method: '核心成分数按标的池统计（三个市场合计）。近 1 月和年初至今为该环节 A 股成分（核心指数和观察池，不含对照组）涨跌幅的简单平均。重点公司布局只写公开可查的，悬停看具体内容，点击看 04 页的技术链。' }) +
+      card({ no: '3.2', id: 'stocks-card', title: '标的池', sub: '默认只看核心指数成分；悬停分层看入选理由，点表头按涨跌排序',
+        body: '<div id="stocks"></div>', demo: 'live', src: '成分依据券商研报的相关标的名单；涨跌来自新浪财经', method: '候选来源：' + ((L.universe && L.universe.official) || []).join('、') + '的成分，券商研报点名的公司，以及人工补充的美股机器人公司。分层规则见总览“指数看板”。' }) +
       '</div>';
-    drawPlayers(); drawChain(); drawStocks(); if (L.tech) drawPos();
+    drawChain(); drawStocks();
   }
-  function drawPos() {
-    const cols = D.chain.map(c => c.name);
-    $('#tc-pos').innerHTML = '<div class="tbl-wrap"><table class="tbl tc-pos"><thead><tr><th scope="col">公司</th>' + cols.map(c => '<th scope="col">' + c + '</th>').join('') + '</tr></thead><tbody>' +
-      L.tech.companies.map(c => '<tr><td class="nowrap"><button type="button" class="tc-go" data-go-tech="' + esc(c.co) + '">' + esc(c.co) + '</button><small>' + esc(c.region) + '</small></td>' +
-        cols.map(l => c.chain[l] ? '<td class="on">' + esc(c.chain[l]) + '</td>' : '<td class="off"></td>').join('') + '</tr>').join('') + '</tbody></table></div>' +
-      '<p class="note">只写公开可查的布局；空格表示没有布局或尚未查到公开资料。</p>';
-  }
-  function drawPlayers() {
-    const list = D.players.filter(p => (state.track === '全部' || p.track === state.track) && (state.region === '全部' || p.region === state.region));
-    const shown = state.playerMore ? list : list.slice(0, 10);
-    $('#players').innerHTML = '<div class="filters">' +
-      '<div class="f-group"><span class="f-label">赛道</span>' + seg('track', ['全部', '通用世界模型', '自动驾驶', '具身智能', '3D 内容与游戏', '工业仿真'], state.track, '赛道') + '</div>' +
-      '<div class="f-group"><span class="f-label">地区</span>' + seg('region', ['全部', '中国', '美国', '欧洲'], state.region, '地区') + '</div></div>' +
-      table([
-        { k: 'n', t: '企业', cls: 'strong' }, { k: 'sys', t: '系统' },
-        { k: 'track', t: '赛道', f: r => '<span class="tag tag--blue">' + esc(r.track) + '</span>' },
-        { k: 'region', t: '地区', cls: 'nowrap' }, { k: 'pos', t: '定位', cls: 'muted' },
-        { k: 'list', t: '上市状态', cls: 'nowrap' }
-      ], shown) +
-      (list.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="playerMore">' + (state.playerMore ? '收起' : '显示全部 ' + list.length + ' 家') + '</button></div>' : '') +
-      (list.length ? '' : '<p class="note">这个组合下暂无企业。</p>');
-  }
-  on.track = on.region = () => { state.playerMore = false; drawPlayers(); };
   function drawChain() {
-    $('#chain-flow').innerHTML = D.chain.map((l, i) => '<button type="button" class="chain-col" data-layer="' + esc(l.name) + '" aria-pressed="' + (state.layer === l.name) + '">' +
-      '<span class="chain-i">0' + (i + 1) + '</span><b>' + esc(l.name) + '</b><span class="chain-n">核心成分 <strong>' + L.pool.filter(p => p.l === l.name && p.tier === 'core').length + '</strong>只</span><p>' + esc(l.desc) + '</p>' +
-      '<ul>' + l.reps.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul></button>').join('');
+    const cos = L.tech ? L.tech.companies : [];
+    const perf = (lab, v) => '<span>' + lab + '<b class="' + dir(v) + '">' + (v == null ? '—' : pct(+v.toFixed(1))) + '</b></span>';
+    $('#chain-flow').innerHTML = D.chain.map((l, i) => {
+      const xs = L.pool.filter(p => p.m === 'A股' && p.l === l.name && !p.control && p.last);
+      const core = L.pool.filter(p => p.l === l.name && p.tier === 'core').length, fc = cos.filter(c => c.chain && c.chain[l.name]);
+      return '<div class="chain-col' + (state.layer === l.name ? ' is-on' : '') + '">' +
+        '<button type="button" class="chain-h" data-layer="' + esc(l.name) + '" aria-pressed="' + (state.layer === l.name) + '"><span class="chain-i">0' + (i + 1) + '</span><b>' + esc(l.name) + '</b>' +
+        '<span class="chain-n">核心成分 <strong>' + core + '</strong>只</span></button><p>' + esc(l.desc) + '</p>' +
+        '<div class="chain-perf">' + perf('近 1 月', mean(xs.map(p => p.last.m1))) + perf('年初至今', mean(xs.map(p => p.last.ytd))) + '<small>A 股 ' + xs.length + ' 只平均</small></div>' +
+        '<div class="chain-k">代表标的</div><ul>' + l.reps.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' +
+        (fc.length ? '<div class="chain-k">重点公司布局</div><div class="chain-cos">' + fc.map(c => '<button type="button" class="tc-rc" data-go-tech="' + esc(c.co) + '" title="' + esc(c.chain[l.name]) + '">' + esc(c.co) + '</button>').join('') + '</div>' : '') +
+        '</div>';
+    }).join('');
   }
   function drawStocks() {
     const TIER = { core: '核心指数', watch: '观察池', control: '对照组' };
     const list = L.pool.filter(s => (state.mkt === '全部' || s.m === state.mkt) && (state.layer === '全部' || s.l === state.layer) &&
       (state.poolTier === '全部' || TIER[s.tier] === state.poolTier))
-      .sort((a, b) => ['core', 'watch', 'control'].indexOf(a.tier) - ['core', 'watch', 'control'].indexOf(b.tier) || b.reps.length - a.reps.length);
-    const shown = state.poolMore ? list : list.slice(0, 30);
+      .sort((a, b) => ['core', 'watch', 'control'].indexOf(a.tier) - ['core', 'watch', 'control'].indexOf(b.tier) || b.reps.length - a.reps.length)
+      .map((p, i) => Object.assign({ ord: i, pi: L.pool.indexOf(p) }, p));
+    const chgCell = v => (v == null ? '<span class="muted">—</span>' : '<span class="' + dir(v) + '">' + pct(v, 1) + '</span>');
     $('#stocks').innerHTML = '<div class="filters">' +
-      '<div class="f-group"><span class="f-label">分层</span>' + seg('poolTier', ['全部', '核心指数', '观察池', '对照组'], state.poolTier, '分层') + '</div>' +
+      '<div class="f-group"><span class="f-label">分层</span>' + seg('poolTier', ['核心指数', '观察池', '对照组', '全部'], state.poolTier, '分层') + '</div>' +
       '<div class="f-group"><span class="f-label">市场</span>' + seg('mkt', ['全部', 'A股', '港股', '美股'], state.mkt, '市场') + '</div>' +
       '<div class="f-group"><span class="f-label">环节</span>' + seg('layer', ['全部'].concat(D.chain.map(c => c.name)), state.layer, '产业链环节') + '</div>' +
       '<span class="f-label">共 ' + list.length + ' 只</span></div>' +
       table([
-        { k: 'n', t: '标的', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'm', t: '市场', cls: 'nowrap' },
+        { k: 'n', t: '标的', cls: 'nowrap', f: r => '<b class="strong">' + esc(r.n) + '</b><small class="pool-c">' + esc(r.c) + ' · ' + esc(r.m) + '</small>' },
         { k: 'l', t: '环节', f: r => '<span class="tag tag--blue">' + esc(r.l) + '</span>' },
-        { k: 'tier', t: '分层', cls: 'nowrap', f: r => '<span class="tag ' + (r.tier === 'core' ? 'tag--blue' : '') + '">' + (TIER[r.tier] || '—') + '</span>' },
+        { k: 'tier', t: '分层', cls: 'nowrap', f: r => '<span class="tag ' + (r.tier === 'core' ? 'tag--blue' : '') + ' has-tip" title="' + esc(r.control ? r.note : r.why) + '">' + (TIER[r.tier] || '—') + '</span>' },
         { k: 'themes', t: '主题', f: r => { const t = r.themes.length ? r.themes : r.watch || []; return t.length ? '<div class="chips">' + t.map(x => '<span class="chip">' + esc(x) + '</span>').join('') + '</div>' : '<span class="muted">—</span>'; } },
-        { k: 'why', t: '分层理由', cls: 'muted', f: r => esc(r.control ? r.note : r.why) },
-        { k: 'last', t: '最新涨跌', num: true, f: r => r.last ? '<span class="' + dir(r.last.chg) + '">' + pct(r.last.chg, 2) + '</span>' : '—' },
-        { k: 'dp', t: '', f: r => deepBtn(L.pool.indexOf(r)) }
-      ], shown) +
-      (list.length > 30 ? '<div class="more-row"><button type="button" class="btn-more" data-more="poolMore">' + (state.poolMore ? '收起' : '显示全部 ' + list.length + ' 只') + '</button></div>' : '') +
+        { k: 'chg', t: '最新涨跌', num: true, sort: true, val: r => (r.last ? r.last.chg : null), f: r => chgCell(r.last && r.last.chg) },
+        { k: 'm1', t: '近 1 月', num: true, sort: true, val: r => (r.last ? r.last.m1 : null), f: r => chgCell(r.last && r.last.m1) },
+        { k: 'ytd', t: '年初至今', num: true, sort: true, val: r => (r.last ? r.last.ytd : null), f: r => chgCell(r.last && r.last.ytd) },
+        { k: 'dp', t: '', f: r => deepBtn(r.pi) }
+      ], list, { id: 'pool', limit: state.poolMore ? 0 : 20 }) +
+      (list.length > 20 ? '<div class="more-row"><button type="button" class="btn-more" data-more="poolMore">' + (state.poolMore ? '收起' : '显示全部 ' + list.length + ' 只') + '</button></div>' : '') +
       (list.length ? '' : '<p class="note">这个组合下暂无标的。</p>');
   }
+  redraw.pool = drawStocks;
   on.mkt = on.poolTier = () => { state.poolMore = false; drawStocks(); };
   on.layer = () => { drawChain(); drawStocks(); };
 
@@ -1579,13 +1557,13 @@
     if (pa) { setSel(pa.dataset.pickall === 'all' ? L.pool.map((p, i) => i).filter(i => L.pool[i].themes.length || L.pool[i].reps.length || L.pool[i].control) : defaultSel()); return; }
     const tg = t.closest('[data-toggle="picker"]');
     if (tg) { state.picker = !state.picker; drawPicker(); return; }
-    const cc = t.closest('.chain-col');
+    const cc = t.closest('[data-layer]');
     if (cc) { state.layer = state.layer === cc.dataset.layer ? '全部' : cc.dataset.layer; drawChain(); drawStocks(); return; }
     const more = t.closest('[data-more]');
     if (more) {
       const k = more.dataset.more;
       state[k] = !state[k];
-      ({ newsMore: drawNews, resMore: drawRes, playerMore: drawPlayers, idxMore: drawIndex, idxWatch: drawIndex, valMore: drawVal, purMore: drawPurTbl, finMore: drawFin, poolMore: drawStocks }[k])();
+      ({ newsMore: drawNews, resMore: drawRes, idxMore: drawIndex, idxWatch: drawIndex, valMore: drawVal, purMore: drawPurTbl, finMore: drawFin, poolMore: drawStocks }[k])();
     }
   });
 
