@@ -754,12 +754,12 @@
       (L.evco ? '<div class="f-group"><span class="f-label">发起公司</span>' + seg('evCo', ['全部'].concat(L.evco.focus, ['其他']), state.evCo, '发起公司') + '</div>' +
         '<div class="f-group"><span class="f-label">事件级别</span>' + seg('evGrade', ['全部', 'S', 'A', 'B'], state.evGrade, '事件级别') + '</div>' : '') + '</div>' +
       '<div class="grid">' +
-      card({ no: '2.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值；选“发起公司”后列换成该公司的相关标的',
+      card({ no: '2.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值，右侧为你选择的标的',
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
         body: '<div id="picker" hidden></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
         src: '行情来自新浪财经',
         method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”；选了发起公司时，该公司的全部事件都列出，未通过筛选的灰色显示。成分均值为该市场物理AI指数成分（不含对照组）的等权平均超额。' +
-          (L.evco ? '事件分级：' + L.evco.rule + '级别检验用全部事件（含未通过筛选的），按次日相关市场成分平均超额的绝对值比较；国内事件不计美股。各公司的相关标的由人工整理，为初稿，待核对。' : '') }) +
+          (L.evco ? '事件分级：' + L.evco.rule + '级别检验用全部事件（含未通过筛选的），按次日相关市场成分平均超额的绝对值比较；国内事件不计美股。' : '') }) +
       card({ no: '2.2', title: '按事件类型汇总', sub: '各市场物理AI指数成分的平均超额收益，国内、海外分开统计', body: '<div id="types"></div>',
         tools: L.evco ? seg('typesBy', ['按类型', '按级别'], state.typesBy, '汇总方式') : '', demo: 'live', src: '由 2.1 的回溯结果汇总',
         method: '同类事件少于 5 次时不算平均值，只列逐次结果（A 股物理AI指数成分当日平均超额）。' }) +
@@ -855,12 +855,7 @@
     return EVS().filter(x => (co === '全部' ? x.pass : coOf(x.e) === co) && (state.evGrade === '全部' || x.e.grade === state.evGrade) &&
       (state.evType === '全部' || x.e.type === state.evType) && (state.evOrigin === '全部' || x.e.origin === state.evOrigin));
   }
-  /* 选了公司且该公司有相关标的时，列换成它的三地相关标的；否则用自选的标的 */
-  function mxCols() {
-    const c = state.evCo !== '全部' && EVCO().companies[state.evCo];
-    const rel = c ? MKT_ORDER.reduce((a, m) => a.concat(c.rel[m] || []), []) : [];
-    return { cols: rel.length ? rel : state.sel, rel: rel.length > 0, co: c || null };
-  }
+  const mxCols = () => ({ cols: state.sel });
   function cellOk(rows, cols, cl) {
     if (!cl) return false;
     const x = rows.find(r => r.id === cl.e); if (!x) return false;
@@ -880,9 +875,8 @@
       return '<button type="button" class="mx-c' + (c && c.flag ? ' is-limit' : '') + '" data-e="' + x.id + '" data-s="' + s + '" aria-pressed="' + pressed(x.id, s) + '" style="background:' + colr.bg + ';color:' + colr.fg + '"' +
         ' aria-label="' + esc(x.e.name) + '，' + esc(lab) + '，' + state.win + ' 超额收益 ' + pct(v) + (c && c.flag ? '，' + c.flag : '') + '">' + sign(v) + '</button>';
     };
-    const co = state.evCo, coNote = co === '全部' ? '' : co === '其他'
-      ? '<p class="mx-note">“其他”为重点公司以外的发起方（行业组织、政府和其他公司）；包括未通过筛选的事件，灰色显示。</p>'
-      : '<p class="mx-note"><b>' + esc(co) + '</b>　' + (mc.co ? esc(mc.co.note) : '') + (mc.rel ? '。右侧为它在三地的相关标的（初稿，待核对）' : '。候选池里没有它的相关标的，右侧仍显示你选择的标的') + '；包括未通过筛选的事件，灰色显示。</p>';
+    const co = state.evCo, coNote = co === '全部' ? '' :
+      '<p class="mx-note">' + (co === '其他' ? '“其他”为重点公司以外的发起方（行业组织、政府和其他公司）。' : '<b>' + esc(co) + '</b> 发起的全部事件。') + '未通过筛选的事件灰色显示。</p>';
     const head = '<tr><th></th>' + MKT_ORDER.map((m, i) => '<th scope="col" class="mx-agg' + (i === 2 ? ' mx-sep' : '') + '" title="' + m + '物理AI指数成分的平均超额收益">' + m + '<small>成分均值</small></th>').join('') +
       cols.map(s => '<th scope="col" title="' + esc(why(L.pool[s])) + '">' + esc(L.pool[s].n) + '<small>' + L.pool[s].m + '</small></th>').join('') + '</tr>';
     const body = rows.map(x => {
@@ -912,7 +906,7 @@
     })() : '';
     $('#mx').innerHTML = coNote + (rows.length ? '<div class="tbl-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
       : '<p class="note">' + (co !== '全部' && co !== '其他' && !EVS().some(x => x.e.co === co) ? '事件库里还没有' + esc(co) + '发起的事件，待补充。' : '这个筛选条件下没有事件。') + '</p>') +
-      (!mc.rel && !state.sel.length ? '<p class="note">还没有选择标的，点右上角“选择标的”。</p>' : '') +
+      (!state.sel.length ? '<p class="note">还没有选择标的，点右上角“选择标的”。</p>' : '') +
       '<div class="mx-foot"><span class="scale">跌 ' + DOWN.slice().reverse().map(c => '<i style="background:' + c + '"></i>').join('') + '<i style="background:#f1f2f4"></i>' + UP.map(c => '<i style="background:' + c + '"></i>').join('') + ' 涨</span>' +
       '<span>红涨绿跌；个股色阶上限 ±' + cap + '%，成分均值 ±' + capA + '%</span><span>' + gradeTag('S') + gradeTag('A') + gradeTag('B') + '事件级别</span><span>— 当时未上市或上市不足 20 日</span><span>… 窗口尚未走完</span><span><i class="lim-key"></i>一字涨跌停</span>' +
       (co !== '全部' ? '<span class="mx-out-key">灰色行：未通过筛选</span>' : '') + '</div>' + chkLine;
@@ -925,15 +919,8 @@
       MKT_ORDER.map(m => { const a = (e.agg || {})[m]; return '<tr><td>' + m + (relMkts(e).indexOf(m) < 0 ? '<span class="muted">（参考）</span>' : '') + '</td>' + (a && a.n ? '<td class="num">' + v(a.d1) + '</td><td class="num">' + v(a.d5) + '</td><td class="num">' + v(a.d20) + '</td><td class="num muted">' + a.n + '</td>' : '<td colspan="4" class="muted">没有可算的成分</td>') + '</tr>'; }).join('') + '</tbody></table>';
     const mv = MKT_ORDER.filter(m => e.mv && e.mv[m] && (e.mv[m].up.length || e.mv[m].down.length)).map(m =>
       '<div class="ev-mv"><b>' + m + '</b><div><span class="muted">涨</span> ' + names(e.mv[m].up) + '</div><div><span class="muted">跌</span> ' + names(e.mv[m].down) + '</div></div>').join('');
-    const c = EVCO().companies[e.co];
-    const rel = c ? MKT_ORDER.filter(m => (c.rel[m] || []).length).map(m => {
-      const vs = c.rel[m].map(s => { const cc = x.cell(s); return cc ? cc[k] : null; });
-      const r = mean(vs), a = e.agg && e.agg[m] ? e.agg[m][k] : null;
-      return '<tr><td>' + m + '</td><td class="muted">' + c.rel[m].map(s => esc(L.pool[s].n)).join('、') + '</td><td class="num">' + v(r == null ? null : +r.toFixed(1)) + '</td><td class="num">' + v(a) + '</td><td class="num">' + v(r == null || a == null ? null : +(r - a).toFixed(1)) + '</td></tr>';
-    }).join('') : '';
     return '<div class="ev-sum"><div class="block-h">三地物理AI成分平均超额</div>' + aggT +
-      (mv ? '<div class="block-h">5D 超额最大的标的</div>' + mv : '') +
-      (rel ? '<div class="block-h">' + esc(e.co) + ' 相关标的 vs 板块（' + state.win + '，相关标的为初稿）</div><table class="tbl tbl--s"><thead><tr><th>市场</th><th>相关标的</th><th class="num">相关均值</th><th class="num">板块</th><th class="num">差</th></tr></thead><tbody>' + rel + '</tbody></table>' : '') + '</div>';
+      (mv ? '<div class="block-h">5D 超额最大的标的</div>' + mv : '') + '</div>';
   }
   function drawCell() {
     const box = $('#mx-detail');
