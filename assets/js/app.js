@@ -571,7 +571,7 @@
       '<div class="grid">' +
       (T ? card({ no: '4.1', id: 'tc-card', title: '大厂技术链', sub: '选“全部”看 8 家公司的整体对比，选单家公司看它的产品线演进、产品方式和产业链影响',
           tools: seg('techView', ['全部'].concat(T.companies.map(c => c.co)), state.techView, '公司'), body: '<div id="tc-view"></div>', demo: 'live',
-          src: '公司发布材料与论文（每个节点附出处）；事件级别与市场反应来自 2.1；产业链影响由事件回溯计算',
+          src: '公司发布材料与论文（每个节点附出处）；市场反应来自 2.1；产业链影响由事件回溯计算',
           method: '节点来自三部分：人工整理的技术节点（pipeline/techchain.json，每条附出处，未能核实的不写）、事件库里该公司的事件（日期相差 3 天以内视为同一节点）、催化日历里尚未发生的事件。事件库包括每日自动扫描收录的新事件。“产业链影响”不靠人工指定相关股票：取这家公司全部事件（含未通过筛选的），计算 A 股候选池各产业链环节成分的平均超额收益，看它的发布主要传导到哪一环；样本只含做事件回溯的成分（核心指数成分、研报点名和对照组）。“市场概念板块”取同花顺概念指数，相对中证全指的超额，只代表市场炒作口径。合作方只收有公开出处的。' }) +
         card({ no: '4.2', title: '公司 × 技术路线', sub: '谁押注哪条路线：深色为主力方向，浅色为布局', body: '<div id="tc-routes"></div>', src: '公司发布材料；路线划分见 4.7' }) : '') +
       card({ no: '4.3', title: '产品参数对比', sub: '生成时长、一致性、分辨率、帧率与动作接口', body: prodTbl, src: '各公司发布材料、《世界模型信息搜集》；未披露的字段留空' }) +
@@ -631,10 +631,9 @@
   const tcCo = () => L.tech.companies.find(c => c.co === state.techCo) || L.tech.companies[0];
   const tcToday = () => L.asOf || new Date().toISOString().slice(0, 10);
   const tcFut = n => n.kind === 'future' || n.d > tcToday();
-  const tcCls = n => (tcFut(n) ? ' is-fut' : '') + (!n.grade && !tcFut(n) ? ' is-tech' : '') + (n.pass === false ? ' is-fail' : '');
-  const tcTitle = n => [n.label || n.d, tcType(n), n.grade ? n.grade + ' 级事件' : (tcFut(n) ? '' : '技术节点，未进事件库'), tcFut(n) ? '尚未发生' : '', n.pass === false ? '事件未通过筛选' : '', n.p || ''].filter(Boolean).join(' · ');
-  const TC_KEY = () => '<span>' + gradeTag('S') + gradeTag('A') + gradeTag('B') + '事件级别</span><span><i class="k-tech"></i>无级别：技术节点（论文、版本更新等，未进事件库）</span>' +
-    '<span><i class="k-fut"></i>虚线框：尚未发生</span><span><i class="k-fail"></i>浅色：事件未通过筛选</span>';
+  const tcCls = n => (tcFut(n) ? ' is-fut' : '');
+  const tcTitle = n => [n.label || n.d, tcType(n), tcFut(n) ? '尚未发生' : '', n.p || ''].filter(Boolean).join(' · ');
+  const TC_KEY = () => '<span><i class="k-fut"></i>虚线框：尚未发生</span>';
   /* 4.1 切换：全部 = 里程碑矩阵 + 横向对比；单家公司 = 产品线版本卡片 + 详情 */
   function drawTechView() {
     const box = $('#tc-view'); if (!box) return;
@@ -665,7 +664,7 @@
     const first = cols.indexOf(half(all[0])), last = cols.indexOf(half(all[all.length - 1]));
     const cs = cols.slice(first, last + 1), now = half(tcToday());
     const chip = (c, n, ni) => '<button type="button" class="ms-chip' + tcCls(n) + '" data-tc-node="' + esc(c.co) + '|' + ni + '" title="' + esc(tcTitle(n)) + '">' +
-      (n.grade ? gradeTag(n.grade) : '') + '<span>' + esc(n.n) + '</span></button>';
+      '<span>' + esc(n.n) + '</span></button>';
     $('#tc-ms').innerHTML = '<div class="tbl-wrap"><table class="tbl ms-tbl"><thead><tr><th scope="col">公司</th>' +
       cs.map(h => '<th scope="col" class="' + (h === now ? 'is-now' : '') + '">' + h.replace(' ', ' 年') + '半年' + (h === now ? '<small>当前</small>' : '') + '</th>').join('') + '</tr></thead><tbody>' +
       T.companies.map(c => '<tr><th scope="row"><button type="button" class="tc-go" data-go-tech="' + esc(c.co) + '">' + esc(c.co) + '</button><small>' + esc(c.region) + '</small></th>' +
@@ -681,7 +680,7 @@
       return { c: c, last: past[past.length - 1], next: fut[0], nEv: xs.length, nPass: xs.filter(x => x.pass).length, top: lr[0],
         main: Object.keys(c.routes || {}).filter(k => /^主力/.test(c.routes[k]) && !/已停/.test(c.routes[k])) };
     });
-    const nd = n => n ? '<span class="tnum muted">' + esc((n.label || n.d).slice(0, 7)) + '</span> ' + (n.grade ? gradeTag(n.grade) : '') + esc(n.n) : '<span class="muted">—</span>';
+    const nd = n => n ? '<span class="tnum muted">' + esc((n.label || n.d).slice(0, 7)) + '</span> ' + esc(n.n) : '<span class="muted">—</span>';
     $('#tc-sum').innerHTML = table([
       { k: 'co', t: '公司', cls: 'nowrap', f: r => '<button type="button" class="tc-go" data-go-tech="' + esc(r.c.co) + '">' + esc(r.c.co) + '</button><small>' + esc(r.c.region) + '</small>' },
       { k: 'main', t: '主力路线', f: r => r.main.length ? r.main.map(k => '<span class="tc-rc is-main">' + esc(k) + '</span>').join(' ') : '<span class="muted">—</span>' },
@@ -715,7 +714,7 @@
       g.xs.map((x, i) => { const n = x.n, chain = g.l !== '其他事件' && g.l !== '即将发生';
         return (i && chain ? '<span class="pl-arrow" aria-hidden="true">→</span>' : (i ? '<span class="pl-gap"></span>' : '')) +
           '<button type="button" class="pl-card' + tcCls(n) + (x.ni === sel ? ' is-sel' : '') + '" data-tc-node="' + esc(c.co) + '|' + x.ni + '" aria-pressed="' + (x.ni === sel) + '">' +
-          '<span class="pl-d">' + esc(n.label || n.d) + (n.grade ? ' ' + gradeTag(n.grade) : '') + '</span><b>' + esc(n.n) + '</b>' +
+          '<span class="pl-d">' + esc(n.label || n.d) + '</span><b>' + esc(n.n) + '</b>' +
           '<span class="pl-m">' + esc([n.stage, tcFut(n) ? '尚未发生' : tcType(n)].filter(Boolean).join(' · ')) + '</span>' +
           (n.p ? '<span class="pl-p">' + esc(n.p) + '</span>' : '') + '</button>'; }).join('') + '</div></div>').join('');
   }
@@ -733,9 +732,9 @@
     const k = { '1D': 'd1', '5D': 'd5', '20D': 'd20' }[state.techWin];
     const n = c.nodes[tcSel(c)];
     const path = n ? '<div class="tc-node">' +
-      '<div class="tc-d">' + esc(n.label || n.d) + (tcFut(n) ? ' · 尚未发生' : '') + '</div><b>' + (n.grade ? gradeTag(n.grade) : '') + esc(n.n) + '</b>' +
+      '<div class="tc-d">' + esc(n.label || n.d) + (tcFut(n) ? ' · 尚未发生' : '') + '</div><b>' + esc(n.n) + '</b>' +
       (n.auto ? ' <span class="auto-tag" title="每日扫描自动收录">自动</span>' : '') +
-      '<dl class="tc-dl"><dt>类型</dt><dd>' + esc(tcType(n)) + (n.grade ? '，' + n.grade + ' 级事件' : (tcFut(n) ? '' : '，技术节点（未进事件库）')) + (n.pass === false ? '，未通过筛选' : '') + '</dd>' +
+      '<dl class="tc-dl"><dt>类型</dt><dd>' + esc(tcType(n)) + '</dd>' +
       (n.route ? '<dt>技术路线</dt><dd>' + esc(n.route) + '</dd>' : '') + (n.stage ? '<dt>阶段</dt><dd>' + esc(n.stage) + '</dd>' : '') +
       (n.p ? '<dt>要点</dt><dd>' + esc(n.p) + '</dd>' : '') + (n.ev && n.ev !== n.n ? '<dt>对应事件</dt><dd>' + esc(n.ev) + '（' + esc(n.evd) + '）</dd>' : '') +
       (n.src ? '<dt>出处</dt><dd>' + esc(n.src) + '</dd>' : '') + '</dl>' +

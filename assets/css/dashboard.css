@@ -579,9 +579,7 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 
 /* 4.1 里程碑矩阵 */
 .tc-key i { display: inline-block; width: 14px; height: 10px; margin-right: 5px; vertical-align: -1px; border-radius: 3px; }
-.tc-key .k-tech { background: var(--surface); border: 1px solid var(--line-2); }
 .tc-key .k-fut { background: var(--surface); border: 1.2px dashed var(--ink-3); }
-.tc-key .k-fail { background: var(--wash); opacity: .72; border: 1px solid var(--line-2); }
 .ms-tbl { table-layout: fixed; min-width: 1100px; }
 .ms-tbl th[scope="col"]:first-child { width: 84px; }
 .ms-tbl thead th { font-weight: 500; white-space: nowrap; }
@@ -593,10 +591,7 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .ms-chip { display: flex; align-items: flex-start; gap: 4px; width: 100%; text-align: left; margin: 0 0 4px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px;
   background: var(--wash); color: var(--ink); font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; }
 .ms-chip:hover { border-color: var(--ink-3); }
-.ms-chip .gr { flex: none; margin-top: 1px; }
-.ms-chip.is-tech { background: var(--surface); border-color: var(--line-2); color: var(--ink-2); }
 .ms-chip.is-fut { background: var(--surface); border: 1.2px dashed var(--ink-3); color: var(--ink-2); }
-.ms-chip.is-fail { opacity: .72; }
 
 /* 4.1 分公司：产品线版本卡片 */
 .pl-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -611,8 +606,6 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .pl-card:hover { border-color: var(--ink-3); }
 .pl-card.is-sel { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .pl-card.is-fut { border-style: dashed; background: var(--wash); }
-.pl-card.is-fail { opacity: .72; }
-.pl-card.is-tech b { font-weight: 500; }
 .pl-d { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .pl-card b { font-size: 13.5px; font-weight: 600; line-height: 1.4; }
 .pl-m { font-size: 11.5px; color: var(--ink-3); }
