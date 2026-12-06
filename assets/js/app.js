@@ -583,12 +583,10 @@
         src: '各模型论文与代码仓库；路透、南方都市报、中新经纬、新浪财经、21世纪经济报道' }
     ];
     const fmById = id => fmPanels().find(f => f.id === id);
-    const formCard = (F, i) => { const ps = F.fm.map(fmById).filter(Boolean);
-      return card({ no: '4.' + (3 + i), title: F.title + '前沿', sub: F.sub, manual: D.asOf, src: F.src,
-        method: '只画打开核对过出处的数字，口径冲突的在图下说明；悬停数据点看具体来源。实心点表示刷新了当时的纪录。',
-        body: '<div class="fs-kpis">' + [].concat.apply([], ps.map(fmKpi)).map(k => '<div class="fs-k"><span>' + esc(k.lab) + '</span><b>' + esc(k.v) + '</b><small>' + esc(k.who) + '</small></div>').join('') + '</div>' +
-          '<div class="fr-grid" style="--n:' + ps.length + '">' + ps.map(f => f.html).join('') + '</div>' + (F.extra || '') }); };
-    const nForm = FORMS.length;
+    const formSec = F => { const ps = F.fm.map(fmById).filter(Boolean);
+      return '<section class="fs-sec"><h3>' + esc(F.title) + '<small>' + esc(F.sub) + '</small></h3>' +
+        '<div class="fs-kpis">' + [].concat.apply([], ps.map(fmKpi)).map(k => '<div class="fs-k"><span>' + esc(k.lab) + '</span><b>' + esc(k.v) + '</b><small>' + esc(k.who) + '</small></div>').join('') + '</div>' +
+        '<div class="fr-grid" style="--n:' + ps.length + '">' + ps.map(f => f.html).join('') + '</div>' + (F.extra || '') + '</section>'; };
 
     const T = L.tech;
     el.innerHTML = pageHead('04', '技术演进', '大厂怎么走技术路线、怎么做产品、影响产业链哪一环', '先逐家看重点公司的产品、事件和产业链影响；再看主要技术路线谁在做，以及世界模型、自动驾驶、人形机器人三大形态的能力前沿；最后是重点公司以外的行业节点。') +
@@ -599,8 +597,10 @@
           method: '节点来自三部分：人工整理的技术节点（pipeline/techchain.json，每条附出处，未能核实的不写）、事件库里该公司的事件（日期相差 3 天以内视为同一节点）、催化日历里尚未发生的事件。事件库包括每日自动扫描收录的新事件。“产业链影响”不靠人工指定相关股票：取这家公司全部事件（含未通过筛选的），计算 A 股候选池各产业链环节成分的平均超额收益，看它的发布主要传导到哪一环；样本只含做事件回溯的成分（核心指数成分、研报点名和对照组）。“市场概念板块”取同花顺概念指数，相对中证全指的超额，只代表市场炒作口径。合作方只收有公开出处的。' }) : '') +
       card({ no: '4.2', title: '路线格局', sub: '主要技术路线谁在做：重点公司深色为主力、浅色为布局，点击看 4.1；其他机构只收 2025 年 12 月以后发布或更新的模型', body: '<div id="rm-map"></div>', manual: D.asOf,
         src: '《世界模型信息搜集》表 3、各公司发布材料、研究笔记', method: '只列主要路线：按“预测什么”划分的世界模型路线中，物理仿真和语言 / 环境两条目前样本很少，不展示。标“相邻”的三条不是世界模型，但重点公司在做、事件库里也有对应事件。重点公司的路线判断来自 pipeline/techchain.json。其他机构来自人工整理的模型版图，属于重点公司的模型不重复列出；路线带 * 的不在《世界模型信息搜集》表 3 中，为初步归类，待核对。' }) +
-      FORMS.map(formCard).join('') +
-      card({ no: '4.' + (3 + nForm), title: '行业关键节点', sub: '重点公司的节点已在 4.1，这里是其他机构与学术界的里程碑，按时间倒序', tools: seg('tlLane', ['全部', '学术', '产品', '资本'], state.tlLane, '类别'),
+      card({ no: '4.3', title: '能力前沿', sub: '三大形态各看两个硬指标：世界模型、自动驾驶、人形机器人', body: FORMS.map(formSec).join(''), manual: D.asOf,
+        src: FORMS.map(F => F.title + '：' + F.src).join('；'),
+        method: '各形态衡量能力的口径不同，分开画。只画打开核对过出处的数字，口径冲突的在图下说明；悬停数据点看具体来源。实心点表示刷新了当时的纪录。' }) +
+      card({ no: '4.4', title: '行业关键节点', sub: '重点公司的节点已在 4.1，这里是其他机构与学术界的里程碑，按时间倒序', tools: seg('tlLane', ['全部', '学术', '产品', '资本'], state.tlLane, '类别'),
         body: '<div id="ktl"></div>', manual: D.asOf, src: '公开论文、产品发布与产业事件' }) +
       '</div>';
     if (T) drawTechCo();
