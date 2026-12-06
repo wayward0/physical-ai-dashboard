@@ -1,8 +1,9 @@
 /* 物理AI行业看板 · 深度分析
- * 浏览器直接调用大模型（OpenAI 兼容接口，默认阿里云百炼），不经过看板服务器，GitHub Pages 上也能用。
+ * 默认用团队接口：在内网地址打开时，请求发给看板服务器的 /api/llm，由服务器带上团队的百炼密钥转发（密钥不下发到浏览器）。
+ * 连不上团队接口时（例如 GitHub Pages），改用自己的 API key，浏览器直接调用 OpenAI 兼容接口。
  * 提示词分两层：系统提示词（五维投研框架 + 硬性规则，所有分析共用）+ 用户提示词（公司深度分析 / 事件反应分析两份）。
  * 模型可调用的“工具”是对看板数据（window.LIVE）的本地查询，不访问外部数据源。
- * API key 只保存在本机浏览器（localStorage），只发送给用户填写的接口地址。
+ * 自己的 API key 只保存在本机浏览器（localStorage），只发送给用户填写的接口地址。
  * 由 app.js 在初始化时调用 window.PAI_DEEP(api)。
  */
 window.PAI_DEEP = function (api) {
@@ -13,8 +14,22 @@ window.PAI_DEEP = function (api) {
 
   /* ───────────── 接口设置 ───────────── */
   const CFG_KEY = 'pai.llm', CACHE_KEY = 'pai.deep';
-  const DEFAULT = { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', key: '' };
+  const DEFAULT = { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', key: '', use: 'team' };
   let cfg = Object.assign({}, DEFAULT, store.get(CFG_KEY, {}));
+  /* 团队接口：null = 还在检测，false = 连不上，{model} = 可用 */
+  let team = null;
+  const useTeam = () => cfg.use !== 'own' && !!team;
+  async function detectTeam() {
+    if (location.protocol === 'file:') team = false;
+    else {
+      try {
+        const r = await fetch('api/llm', { cache: 'no-store' });
+        const j = r.ok && /json/.test(r.headers.get('content-type') || '') ? await r.json() : null;
+        team = j && j.ok ? { model: j.model } : false;
+      } catch (e) { team = false; }
+    }
+    if (root) { drawCfg(); if (st.err && /API key/.test(st.err)) { st.err = ''; drawOut(); } }
+  }
 
   /* ───────────── 看板数据查询 ───────────── */
   const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
@@ -244,11 +259,12 @@ window.PAI_DEEP = function (api) {
 
   /* ───────────── 调用大模型（流式，支持工具调用） ───────────── */
   async function chat(messages, useTools, onText, onThink, signal) {
-    const body = { model: cfg.model, messages: messages, temperature: 0.3, stream: true };
+    const tm = useTeam();
+    const body = { model: tm ? team.model : cfg.model, messages: messages, temperature: 0.3, stream: true };
     if (useTools) { body.tools = TOOLS; body.tool_choice = 'auto'; }
-    const res = await fetch(cfg.base.replace(/\/+$/, '') + '/chat/completions', {
+    const res = await fetch(tm ? 'api/llm/chat/completions' : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST', signal: signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
+      headers: tm ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
       body: JSON.stringify(body)
     });
     if (!res.ok) {
@@ -307,7 +323,10 @@ window.PAI_DEEP = function (api) {
 
   async function generate() {
     if (st.running) return;
-    if (!cfg.key) { st.err = '还没有填写 API key，请先在下方“接口设置”里填写并保存。'; draw(); return; }
+    if (!useTeam() && !cfg.key) {
+      st.err = team === null ? '正在检测团队接口，请稍候再点。' : (cfg.use === 'own' || team === false ? '这里连不上团队接口（只在内网地址 http://172.18.2.2:8765 可用），' : '') + '请在下方“接口设置”里填写自己的 API key 并保存。';
+      draw(); return;
+    }
     if (st.mode === '事件' && !cellOk()) { st.err = '这只标的在该事件时未上市或上市不足 20 个交易日，没有反应数据。'; draw(); return; }
     st.running = true; st.err = ''; st.md = ''; st.log = []; st.think = false; st.meta = '';
     st.ctrl = new AbortController();
@@ -339,7 +358,7 @@ window.PAI_DEEP = function (api) {
         break;
       }
       st.md = final;
-      st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + cfg.model;
+      st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + (useTeam() ? team.model + '（团队接口）' : cfg.model);
       if (final) {
         const all = cacheAll();
         all[key] = { md: final, meta: st.meta, log: st.log, prompt: up };
@@ -395,14 +414,20 @@ window.PAI_DEEP = function (api) {
       (prompt && (st.mode === '公司' || cellOk()) ? '<details class="dp-prompt"><summary>查看发送给模型的提示词</summary><pre>' + esc(prompt) + '</pre></details>' : '');
   }
   function drawCfg() {
-    $('#dp-cfg', root).innerHTML = '<div class="dp-form">' +
-      '<label><span class="f-label">接口地址</span><input id="dp-base" type="text" value="' + esc(cfg.base) + '" spellcheck="false"></label>' +
-      '<label><span class="f-label">模型</span><input id="dp-model" type="text" value="' + esc(cfg.model) + '" spellcheck="false"></label>' +
-      '<label><span class="f-label">API key</span><input id="dp-key" type="password" value="' + esc(cfg.key) + '" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>' +
-      '<div class="dp-btns"><button type="button" class="btn-primary" data-dp="save">保存</button><button type="button" class="btn-more" data-dp="clear">清除密钥</button>' +
-      '<span class="muted" id="dp-saved">' + (cfg.key ? '已保存密钥（' + esc(cfg.key.slice(0, 5)) + '…' + esc(cfg.key.slice(-4)) + '）' : '尚未填写密钥') + '</span></div></div>' +
-      '<ul class="rules"><li>密钥只保存在这台电脑的浏览器里，只发送给上面填写的接口地址，不会上传到看板服务器或 GitHub。公用电脑用完请点“清除密钥”。</li>' +
-      '<li>默认使用阿里云百炼的 OpenAI 兼容接口，需要百炼控制台的 API key（编程套餐的专用 key 不能用于这个地址）。其他兼容 OpenAI 接口、支持工具调用和跨域访问的服务也可以填。</li>' +
+    const box = $('#dp-cfg', root); if (!box) return;
+    const teamTxt = team === null ? '正在检测…' : team ? '可用 · ' + esc(team.model) : '这里连不上（只在内网地址 http://172.18.2.2:8765 可用）';
+    const own = cfg.use === 'own' || team === false;
+    box.innerHTML = '<div class="dp-use">' +
+      '<label><input type="radio" name="dp-use" value="team"' + (!own ? ' checked' : '') + (team === false ? ' disabled' : '') + '> 团队接口（默认）<span class="muted">　' + teamTxt + '</span></label>' +
+      '<label><input type="radio" name="dp-use" value="own"' + (own ? ' checked' : '') + '> 自己的 API key</label></div>' +
+      (own ? '<div class="dp-form">' +
+        '<label><span class="f-label">接口地址</span><input id="dp-base" type="text" value="' + esc(cfg.base) + '" spellcheck="false"></label>' +
+        '<label><span class="f-label">模型</span><input id="dp-model" type="text" value="' + esc(cfg.model) + '" spellcheck="false"></label>' +
+        '<label><span class="f-label">API key</span><input id="dp-key" type="password" value="' + esc(cfg.key) + '" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>' +
+        '<div class="dp-btns"><button type="button" class="btn-primary" data-dp="save">保存</button><button type="button" class="btn-more" data-dp="clear">清除密钥</button>' +
+        '<span class="muted" id="dp-saved">' + (cfg.key ? '已保存密钥（' + esc(cfg.key.slice(0, 5)) + '…' + esc(cfg.key.slice(-4)) + '）' : '尚未填写密钥') + '</span></div></div>' : '') +
+      '<ul class="rules"><li>团队接口：请求经看板服务器转发到阿里云百炼，用团队的额度，密钥只在服务器上，浏览器拿不到；全站每小时有调用上限。</li>' +
+      '<li>自己的 API key：只保存在这台电脑的浏览器里，只发送给上面填写的接口地址。需要支持工具调用和跨域访问的 OpenAI 兼容接口。公用电脑用完请点“清除密钥”。</li>' +
       '<li>模型只能查询看板里的数据（标的池 ' + L.pool.length + ' 只、近 7 天新闻），没有资金流向、公告原文和研报原文。</li></ul>';
   }
   function draw() { if (!root) return; drawPick(); drawOut(); }
@@ -413,11 +438,13 @@ window.PAI_DEEP = function (api) {
     el.innerHTML = pageHead('05', '深度分析', '把看板数据交给大模型，生成一份公司或事件的深度分析', '模型先查询看板里的估值、财务、业务纯度、指数和事件数据，再按估值、财报、收入兑现、行业景气、催化与风险五个维度组织；只整理事实，不给买卖建议。') +
       '<div class="grid">' +
       card({ no: '5.1', title: '分析对象', sub: '公司深度分析：这家公司在物理AI产业中的位置与基本面；事件反应分析：某只标的对某次事件的反应及驱动', body: '<div id="dp-pick"></div><div id="dp-out" class="dp-out" aria-live="polite"></div>' }) +
-      card({ no: '5.2', title: '接口设置', sub: '每个人用自己的 API key', body: '<div id="dp-cfg"></div>' }) +
+      card({ no: '5.2', title: '接口设置', sub: '默认用团队接口，不用填密钥；连不上时可改用自己的 API key', body: '<div id="dp-cfg"></div>' }) +
       '</div>';
     draw(); drawCfg();
+    if (team === null) detectTeam();
     el.addEventListener('change', e => {
       const t = e.target;
+      if (t.name === 'dp-use') { cfg = Object.assign({}, cfg, { use: t.value }); store.set(CFG_KEY, cfg); drawCfg(); return; }
       if (t.id === 'dp-co') st.co = +t.value;
       else if (t.id === 'dp-ev') st.ev = +t.value;
       else if (t.id === 'dp-evco') st.evCo = +t.value;
@@ -434,7 +461,7 @@ window.PAI_DEEP = function (api) {
       else if (k === 'stop' && st.ctrl) st.ctrl.abort();
       else if (k === 'dl') download();
       else if (k === 'save') {
-        cfg = { base: $('#dp-base', el).value.trim() || DEFAULT.base, model: $('#dp-model', el).value.trim() || DEFAULT.model, key: $('#dp-key', el).value.trim() };
+        cfg = { base: $('#dp-base', el).value.trim() || DEFAULT.base, model: $('#dp-model', el).value.trim() || DEFAULT.model, key: $('#dp-key', el).value.trim(), use: 'own' };
         store.set(CFG_KEY, cfg); drawCfg();
         if (st.err && /API key/.test(st.err)) { st.err = ''; drawOut(); }
       } else if (k === 'clear') { cfg = Object.assign({}, cfg, { key: '' }); store.set(CFG_KEY, cfg); drawCfg(); }
