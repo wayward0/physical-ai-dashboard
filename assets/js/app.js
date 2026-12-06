@@ -358,11 +358,8 @@
     const board = '<div class="bd-scroll"><div class="board"><div class="bd-h"></div>' + markets.map(m => '<div class="bd-h">' + m + '</div>').join('') +
       themes.map(t => '<div class="bd-t">' + t + '</div>' + markets.map(m => boardCell(L.board.find(b => b.theme === t && b.market === m))).join('')).join('') + '</div></div>';
 
-    el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '三个主题在四个市场的指数、最新新闻、接下来的催化和国内外舆情。') +
+    el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '自选标的、最新新闻、接下来的催化、国内外舆情，以及三个主题在四个市场的指数。') +
       '<div class="grid">' +
-      card({ title: '指数看板', sub: '三个主题、四个市场；点击任意一格，下方显示该指数包含哪些公司、各自权重和走势', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
-        src: '中证指数公司（官方主题指数成分）、券商研报（点名公司）、新浪财经（行情）、iFinD（市值与估值）、东方财富（主营构成）',
-        method: '编制规则：' + L.rule + '。全球指数为美股、港股、A 股三个分市场指数等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
       card({ title: '自选与标注', sub: '自选标的的表现和分析师标注；自选保存在本机浏览器', body: '<div id="watch"></div>' }) +
       card({ span: 8, title: '行业新闻', sub: '近 7 天',
         tools: '<div class="tools">' + seg('newsRegion', ['全部', '国内', '海外'], state.newsRegion, '地区') + seg('newsTag', ['全部', '产品', '资本', '市场', '政策', '动态'], state.newsTag, '新闻类别') + '</div>',
@@ -375,6 +372,9 @@
         body: '<ul class="cal" id="cal"></ul>', demo: 'manual', src: '日程为人工维护，日期待核对；历史表现来自事件回溯' }) +
       card({ span: 6, title: '国内舆情', sub: '标的池内 A 股在两个社区的热度', body: '<div id="cn"></div>', demo: 'live', src: '东方财富股吧人气榜、雪球关注热度', method: '百度指数和微信指数没有免费接口，暂缺。' }) +
       card({ span: 6, title: '海外舆情', sub: 'Hacker News 上相关帖子的数量和近 30 天的高分帖子', body: '<div id="hn"></div>', demo: 'live', src: 'Hacker News（Algolia 搜索接口）' }) +
+      card({ title: '指数看板', sub: '三个主题、四个市场；点击任意一格，下方显示该指数包含哪些公司、各自权重和走势', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
+        src: '中证指数公司（官方主题指数成分）、券商研报（点名公司）、新浪财经（行情）、iFinD（市值与估值）、东方财富（主营构成）',
+        method: '编制规则：' + L.rule + '。全球指数为已编制的分市场指数（至少两个）按日收益等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
       '</div>';
     drawIndex(); drawWatch(); drawNews(); drawCal(); drawCn(); drawHn();
   }
