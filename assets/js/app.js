@@ -627,49 +627,26 @@
 
 
   /* ───── 大厂技术链（4.1–4.2） ───── */
-  const TC_SHAPE = { 模型发布: 'circle', 开源发布: 'circle', 产品发布: 'rect', 车端量产或推送: 'diamond' };
-  const TC_GRADE = { S: '#131c2e', A: '#c27a12', B: '#9aa3b2' };
   const tcType = n => n.type || (n.route ? '模型发布' : '产品发布');
   const tcCo = () => L.tech.companies.find(c => c.co === state.techCo) || L.tech.companies[0];
-  function drawLane() {
-    const T = L.tech, cos = T.companies.map(c => c.co);
-    const today = (L.asOf || new Date().toISOString().slice(0, 10));
-    const pts = [];
-    T.companies.forEach((c, ci) => c.nodes.forEach((n, ni) => pts.push({ c: c.co, ci: ci, ni: ni, n: n })));
-    const data = pts.map(p => {
-      const n = p.n, col = n.grade ? TC_GRADE[n.grade] : C.blue, fut = n.kind === 'future';
-      return { value: [n.d, p.ci], co: p.c, ni: p.ni, name: n.n, label: { show: !fut, position: 'top', distance: 4, formatter: tcShort(n.n), color: C.ink2, fontSize: 10, fontFamily: FONT }, symbol: TC_SHAPE[tcType(n)] || 'triangle', symbolSize: tcType(n) === '车端量产或推送' ? 14 : 11,
-        itemStyle: fut ? { color: '#fff', borderColor: col, borderWidth: 1.6, borderType: 'dashed' } : { color: n.kind === 'gen' && !n.grade ? '#fff' : col, borderColor: col, borderWidth: 1.6, opacity: n.pass === false ? .55 : 1 } };
-    });
-    const c = mk('tc-lane', {
-      grid: { left: 70, right: 24, top: 16, bottom: 34 },
-      tooltip: tip({ trigger: 'item', formatter: p => { const n = L.tech.companies.find(x => x.co === p.data.co).nodes[p.data.ni];
-        return '<b>' + esc(n.n) + '</b><br>' + esc(n.label || n.d) + ' · ' + esc(tcType(n)) + (n.grade ? ' · ' + n.grade + ' 级' : '') + (n.kind === 'future' ? ' · 尚未发生' : '') +
-          (n.p ? '<br><span style="color:#5b6577">' + esc(n.p) + '</span>' : '') + (n.auto ? '<br>自动收录' : ''); } }),
-      xAxis: { type: 'time', axisLine: { lineStyle: { color: C.axis } }, axisTick: { show: false }, splitLine: { show: true, lineStyle: { color: '#eef0f3' } }, axisLabel: Object.assign({ formatter: v => { const d = new Date(v); return d.getMonth() ? (d.getMonth() + 1) + ' 月' : d.getFullYear() + ''; }, hideOverlap: true }, TXT), min: '2023-10-01' },
-      yAxis: { type: 'category', data: cos, inverse: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: Object.assign({}, TXT, { color: C.ink, fontSize: 13 }), splitLine: { show: true, lineStyle: { color: '#f3f4f6' } } },
-      series: [{ type: 'scatter', data: data, cursor: 'pointer', emphasis: { scale: 1.5 }, labelLayout: { hideOverlap: true },
-        markLine: { symbol: 'none', silent: true, label: { formatter: '今天', color: C.ink3, fontSize: 11 }, lineStyle: { color: C.ink3, type: 'dashed' }, data: [{ xAxis: today }] } }]
-    });
-    if (c) { c.off('click'); c.on('click', p => { if (p.data && p.data.co) { showTechCo(p.data.co, p.data.ni); const tc = $('#tc-card'); if (tc) tc.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); } }); }
-  }
-  const TC_KEY = () => '<span><i class="k-c"></i>模型</span><span><i class="k-r"></i>产品</span><span><i class="k-d"></i>量产 / 推送</span>' +
-    '<span><i class="k-t"></i>大会 / 上市等</span><span>' + gradeTag('S') + gradeTag('A') + gradeTag('B') + '事件级别</span><span><i class="k-c k-o"></i>技术节点（未进事件库）</span><span><i class="k-c k-f"></i>尚未发生</span><span class="muted">半透明：事件未通过筛选</span>';
-  const tcShort = (s, m) => { m = m || 13; s = String(s).replace(/（[^）]*）/g, '').trim(); return s.length > m ? s.slice(0, m - 1) + '…' : s; };
-  /* 4.1 切换：全部 = 整体对比；单家公司 = 产品线演进 + 详情 */
+  const tcToday = () => L.asOf || new Date().toISOString().slice(0, 10);
+  const tcFut = n => n.kind === 'future' || n.d > tcToday();
+  const tcCls = n => (tcFut(n) ? ' is-fut' : '') + (!n.grade && !tcFut(n) ? ' is-tech' : '') + (n.pass === false ? ' is-fail' : '');
+  const tcTitle = n => [n.label || n.d, tcType(n), n.grade ? n.grade + ' 级事件' : (tcFut(n) ? '' : '技术节点，未进事件库'), tcFut(n) ? '尚未发生' : '', n.pass === false ? '事件未通过筛选' : '', n.p || ''].filter(Boolean).join(' · ');
+  const TC_KEY = () => '<span>' + gradeTag('S') + gradeTag('A') + gradeTag('B') + '事件级别</span><span><i class="k-tech"></i>无级别：技术节点（论文、版本更新等，未进事件库）</span>' +
+    '<span><i class="k-fut"></i>虚线框：尚未发生</span><span><i class="k-fail"></i>浅色：事件未通过筛选</span>';
+  /* 4.1 切换：全部 = 里程碑矩阵 + 横向对比；单家公司 = 产品线版本卡片 + 详情 */
   function drawTechView() {
     const box = $('#tc-view'); if (!box) return;
-    const T = L.tech;
     if (state.techView === '全部') {
-      box.innerHTML = '<div class="block-h">时间线：8 家公司的模型、产品与量产节点（点节点进入该公司）</div>' +
-        '<div class="chart" id="tc-lane" style="height:' + (T.companies.length * 52 + 70) + 'px"></div><div class="tc-key">' + TC_KEY() + '</div>' +
+      box.innerHTML = '<div class="block-h">里程碑：每格是这家公司在这半年的发布（点名称进入该公司）</div><div id="tc-ms"></div><div class="tc-key">' + TC_KEY() + '</div>' +
         '<div class="block-h" style="margin-top:22px">横向对比</div><div id="tc-sum"></div>';
-      drawLane(); drawTechSum();
+      drawMilestones(); drawTechSum();
     } else {
       state.techCo = state.techView;
-      box.innerHTML = '<div class="block-h">产品线演进：每条横线是一条产品线，从左到右是版本迭代（点节点在下方“技术路径”里定位）</div>' +
-        '<div class="chart" id="tc-co"></div><div class="tc-key">' + TC_KEY() + '</div><div id="tc-detail" style="margin-top:18px"></div>';
-      drawCoChain(); drawTechCo();
+      box.innerHTML = '<div class="block-h">产品线：每行一条产品线，从左到右是版本迭代（点卡片在下方看详情）</div><div id="tc-lines"></div><div class="tc-key">' + TC_KEY() + '</div>' +
+        '<div id="tc-detail" style="margin-top:18px"></div>';
+      drawLines(); drawTechCo();
     }
   }
   function showTechCo(co, ni) {
@@ -678,10 +655,27 @@
     drawTechView();
   }
   on.techView = () => { state.techNode = null; drawTechView(); };
+  const half = d => d.slice(0, 4) + (+d.slice(5, 7) <= 6 ? ' 上' : ' 下');
+  function drawMilestones() {
+    const T = L.tech, all = [];
+    T.companies.forEach(c => c.nodes.forEach(n => all.push(n.d)));
+    all.sort();
+    const cols = [];
+    for (let y = +all[0].slice(0, 4); y <= +all[all.length - 1].slice(0, 4); y++) [' 上', ' 下'].forEach(h => cols.push(y + h));
+    const first = cols.indexOf(half(all[0])), last = cols.indexOf(half(all[all.length - 1]));
+    const cs = cols.slice(first, last + 1), now = half(tcToday());
+    const chip = (c, n, ni) => '<button type="button" class="ms-chip' + tcCls(n) + '" data-tc-node="' + esc(c.co) + '|' + ni + '" title="' + esc(tcTitle(n)) + '">' +
+      (n.grade ? gradeTag(n.grade) : '') + '<span>' + esc(n.n) + '</span></button>';
+    $('#tc-ms').innerHTML = '<div class="tbl-wrap"><table class="tbl ms-tbl"><thead><tr><th scope="col">公司</th>' +
+      cs.map(h => '<th scope="col" class="' + (h === now ? 'is-now' : '') + '">' + h.replace(' ', ' 年') + '半年' + (h === now ? '<small>当前</small>' : '') + '</th>').join('') + '</tr></thead><tbody>' +
+      T.companies.map(c => '<tr><th scope="row"><button type="button" class="tc-go" data-go-tech="' + esc(c.co) + '">' + esc(c.co) + '</button><small>' + esc(c.region) + '</small></th>' +
+        cs.map(h => '<td class="' + (h === now ? 'is-now' : '') + '">' + c.nodes.map((n, ni) => (half(n.d) === h ? chip(c, n, ni) : '')).join('') + '</td>').join('') + '</tr>').join('') +
+      '</tbody></table></div>';
+  }
   function drawTechSum() {
-    const today = L.asOf || new Date().toISOString().slice(0, 10);
+    const today = tcToday();
     const rows = L.tech.companies.map(c => {
-      const past = c.nodes.filter(n => n.kind !== 'future' && n.d <= today), fut = c.nodes.filter(n => n.kind === 'future' || n.d > today);
+      const past = c.nodes.filter(n => !tcFut(n)), fut = c.nodes.filter(tcFut);
       const xs = EVS().filter(x => x.e.co === c.co);
       const lr = layerResp(c.co, 'd5').filter(r => r.v != null && r.k >= 2).sort((a, b) => b.v - a.v);
       return { c: c, last: past[past.length - 1], next: fut[0], nEv: xs.length, nPass: xs.filter(x => x.pass).length, top: lr[0],
@@ -700,48 +694,30 @@
       { k: 'top', t: '反应最大的 A 股环节（5D）', cls: 'nowrap', f: r => r.top ? esc(r.top.n) + ' <span class="' + dir(r.top.v) + '">' + pct(r.top.v, 2) + '</span>' : '<span class="muted">事件不足</span>' }
     ], rows);
   }
-  /* 单家公司：y 为产品线，同一产品线的版本连成线 */
-  function drawCoChain() {
-    const c = tcCo(), today = L.asOf || new Date().toISOString().slice(0, 10);
+  /* 单家公司：按产品线分行的版本卡片 */
+  function tcLines(c) {
     const lines = [];
-    const lineOf = n => {
-      if (n.line && n.line !== '事件库') return n.line;
-      const hit = lines.find(l => n.n.toLowerCase().indexOf(l.toLowerCase()) > -1);
-      return hit || (n.kind === 'future' ? '即将发生' : '其他事件');
-    };
     c.nodes.forEach(n => { if (n.line && n.line !== '事件库' && lines.indexOf(n.line) < 0) lines.push(n.line); });
-    const nodes = c.nodes.map((n, ni) => ({ n: n, ni: ni, l: lineOf(n) }));
-    nodes.forEach(x => { if (lines.indexOf(x.l) < 0) lines.push(x.l); });
-    const el = $('#tc-co'); el.style.height = (lines.length * 64 + 70) + 'px';
-    const cnt = {};
-    const data = nodes.map(x => {
-      const n = x.n, col = n.grade ? TC_GRADE[n.grade] : C.blue, fut = n.kind === 'future', k = cnt[x.l] = (cnt[x.l] || 0) + 1;
-      return { value: [n.d, lines.indexOf(x.l)], co: c.co, ni: x.ni, symbol: TC_SHAPE[tcType(n)] || 'triangle', symbolSize: tcType(n) === '车端量产或推送' ? 16 : 13,
-        label: { show: true, position: k % 2 ? 'top' : 'bottom', distance: 6, formatter: tcShort(n.n, 20), color: x.ni === state.techNode ? C.blue : C.ink, fontSize: 11, fontFamily: FONT, fontWeight: x.ni === state.techNode ? 600 : 400 },
-        itemStyle: fut ? { color: '#fff', borderColor: col, borderWidth: 1.6, borderType: 'dashed' } : { color: n.kind === 'gen' && !n.grade ? '#fff' : col, borderColor: col, borderWidth: 1.6, opacity: n.pass === false ? .55 : 1 } };
-    });
-    const conn = [];
-    lines.forEach((l, li) => {
-      const xs = nodes.filter(x => x.l === l);
-      if (xs.length < 2 || l === '其他事件' || l === '即将发生') return;
-      const past = xs.filter(x => x.n.kind !== 'future' && x.n.d <= today), fut = xs.filter(x => !(x.n.kind !== 'future' && x.n.d <= today));
-      if (past.length > 1) conn.push({ type: 'line', silent: true, symbol: 'none', z: 1, data: past.map(x => [x.n.d, li]), lineStyle: { color: '#c9cfd8', width: 2 } });
-      if (fut.length && past.length) conn.push({ type: 'line', silent: true, symbol: 'none', z: 1, data: [past[past.length - 1], fut[0]].map(x => [x.n.d, li]), lineStyle: { color: '#c9cfd8', width: 2, type: 'dashed' } });
-    });
-    const d0 = c.nodes[0].d, d1 = c.nodes[c.nodes.length - 1].d;
-    const pad = (d, m) => { const t = new Date(d); t.setMonth(t.getMonth() + m); return t.toISOString().slice(0, 10); };
-    const ch = mk('tc-co', {
-      grid: { left: 110, right: 40, top: 20, bottom: 34 },
-      tooltip: tip({ trigger: 'item', formatter: p => { if (!p.data || p.data.ni == null) return ''; const n = c.nodes[p.data.ni];
-        return '<b>' + esc(n.n) + '</b><br>' + esc(n.label || n.d) + ' · ' + esc(tcType(n)) + (n.grade ? ' · ' + n.grade + ' 级' : '') + (n.kind === 'future' ? ' · 尚未发生' : '') +
-          (n.route ? '<br>' + esc(n.route) : '') + (n.p ? '<br><span style="color:#5b6577">' + esc(n.p) + '</span>' : ''); } }),
-      xAxis: { type: 'time', min: pad(d0, -3), max: pad(d1 > today ? d1 : today, 3), axisLine: { lineStyle: { color: C.axis } }, axisTick: { show: false }, splitLine: { show: true, lineStyle: { color: '#eef0f3' } },
-        axisLabel: Object.assign({ formatter: v => { const d = new Date(v); return d.getMonth() ? (d.getMonth() + 1) + ' 月' : d.getFullYear() + ''; }, hideOverlap: true }, TXT) },
-      yAxis: { type: 'category', data: lines, inverse: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: Object.assign({}, TXT, { color: C.ink, fontSize: 13 }), splitLine: { show: true, lineStyle: { color: '#f3f4f6' } } },
-      series: conn.concat([{ type: 'scatter', z: 3, data: data, cursor: 'pointer', emphasis: { scale: 1.4 }, labelLayout: { hideOverlap: true },
-        markLine: { symbol: 'none', silent: true, label: { formatter: '今天', color: C.ink3, fontSize: 11 }, lineStyle: { color: C.ink3, type: 'dashed' }, data: [{ xAxis: today }] } }])
-    });
-    if (ch) { ch.off('click'); ch.on('click', p => { if (p.data && p.data.ni != null) { state.techNode = p.data.ni; drawCoChain(); drawTechCo(); const s = $('.tc-n.is-sel'); if (s) s.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' }); } }); }
+    const lineOf = n => (n.line && n.line !== '事件库' ? n.line : lines.find(l => n.n.toLowerCase().indexOf(l.toLowerCase()) > -1) || (tcFut(n) ? '即将发生' : '其他事件'));
+    const out = [];
+    c.nodes.forEach((n, ni) => { const l = lineOf(n); let g = out.find(x => x.l === l); if (!g) out.push(g = { l: l, xs: [] }); g.xs.push({ n: n, ni: ni }); });
+    const rank = l => (l === '其他事件' ? 1 : l === '即将发生' ? 2 : 0);
+    return out.sort((a, b) => rank(a.l) - rank(b.l));
+  }
+  function tcSel(c) {
+    if (state.techNode != null && c.nodes[state.techNode]) return state.techNode;
+    let k = -1; c.nodes.forEach((n, i) => { if (!tcFut(n)) k = i; });
+    return k < 0 ? 0 : k;
+  }
+  function drawLines() {
+    const c = tcCo(), sel = tcSel(c);
+    $('#tc-lines').innerHTML = tcLines(c).map(g => '<div class="pl-row"><div class="pl-name">' + esc(g.l) + '<small>' + g.xs.length + ' 个节点</small></div><div class="pl-cards">' +
+      g.xs.map((x, i) => { const n = x.n, chain = g.l !== '其他事件' && g.l !== '即将发生';
+        return (i && chain ? '<span class="pl-arrow" aria-hidden="true">→</span>' : (i ? '<span class="pl-gap"></span>' : '')) +
+          '<button type="button" class="pl-card' + tcCls(n) + (x.ni === sel ? ' is-sel' : '') + '" data-tc-node="' + esc(c.co) + '|' + x.ni + '" aria-pressed="' + (x.ni === sel) + '">' +
+          '<span class="pl-d">' + esc(n.label || n.d) + (n.grade ? ' ' + gradeTag(n.grade) : '') + '</span><b>' + esc(n.n) + '</b>' +
+          '<span class="pl-m">' + esc([n.stage, tcFut(n) ? '尚未发生' : tcType(n)].filter(Boolean).join(' · ')) + '</span>' +
+          (n.p ? '<span class="pl-p">' + esc(n.p) + '</span>' : '') + '</button>'; }).join('') + '</div></div>').join('');
   }
   /* 这家公司全部事件后，A 股各环节成分的平均超额 */
   function layerResp(co, k) {
@@ -755,14 +731,15 @@
   function drawTechCo() {
     const c = tcCo(); if (!c) return;
     const k = { '1D': 'd1', '5D': 'd5', '20D': 'd20' }[state.techWin];
-    const nodes = c.nodes.slice().reverse();
-    const sel = state.techNode != null ? c.nodes[state.techNode] : null;
-    const path = '<div class="tc-path">' + nodes.map(n => '<div class="tc-n' + (n === sel ? ' is-sel' : '') + (n.kind === 'future' ? ' is-fut' : '') + '">' +
-      '<span class="tc-d">' + esc(n.label || n.d) + '</span><div><b>' + (n.grade ? gradeTag(n.grade) : '') + esc(n.n) + '</b>' +
+    const n = c.nodes[tcSel(c)];
+    const path = n ? '<div class="tc-node">' +
+      '<div class="tc-d">' + esc(n.label || n.d) + (tcFut(n) ? ' · 尚未发生' : '') + '</div><b>' + (n.grade ? gradeTag(n.grade) : '') + esc(n.n) + '</b>' +
       (n.auto ? ' <span class="auto-tag" title="每日扫描自动收录">自动</span>' : '') +
-      '<div class="tc-m">' + [n.route, n.stage, n.kind === 'future' ? '尚未发生' : '', n.ev && n.pass === false ? '事件未通过筛选' : ''].filter(Boolean).map(esc).join(' · ') + '</div>' +
-      (n.p ? '<p>' + esc(n.p) + '</p>' : '') + (n.src ? '<div class="tc-src">出处：' + esc(n.src) + '</div>' : '') +
-      (n.ev && n.kind !== 'future' && L.evco.focus.indexOf(c.co) > -1 ? '<button type="button" class="btn-deep" data-go-ev="' + esc(c.co) + '">看市场反应</button>' : '') + '</div></div>').join('') + '</div>';
+      '<dl class="tc-dl"><dt>类型</dt><dd>' + esc(tcType(n)) + (n.grade ? '，' + n.grade + ' 级事件' : (tcFut(n) ? '' : '，技术节点（未进事件库）')) + (n.pass === false ? '，未通过筛选' : '') + '</dd>' +
+      (n.route ? '<dt>技术路线</dt><dd>' + esc(n.route) + '</dd>' : '') + (n.stage ? '<dt>阶段</dt><dd>' + esc(n.stage) + '</dd>' : '') +
+      (n.p ? '<dt>要点</dt><dd>' + esc(n.p) + '</dd>' : '') + (n.ev && n.ev !== n.n ? '<dt>对应事件</dt><dd>' + esc(n.ev) + '（' + esc(n.evd) + '）</dd>' : '') +
+      (n.src ? '<dt>出处</dt><dd>' + esc(n.src) + '</dd>' : '') + '</dl>' +
+      (n.ev && !tcFut(n) && L.evco.focus.indexOf(c.co) > -1 ? '<button type="button" class="btn-deep" data-go-ev="' + esc(c.co) + '">看市场反应</button>' : '') + '</div>' : '';
     const pr = c.product || {};
     const stages = L.tech.stages.map(st => '<span class="' + ((pr.stage || '').indexOf(st) > -1 ? 'on' : '') + '">' + st + '</span>').join('');
     const prod = '<dl class="tc-dl"><dt>交付形态</dt><dd>' + esc(pr.form || '—') + '</dd><dt>开放程度</dt><dd>' + esc(pr.open || '—') + '</dd>' +
@@ -783,7 +760,7 @@
       }).join('') : '') +
       '<div class="block-h" style="margin-top:14px">有出处的合作方</div>' + ((c.partners || []).length ? '<ul class="tc-chain">' + c.partners.map(x => '<li><b>' + esc(x.n) + '</b>' + esc(x.rel) + '<span class="muted">（' + esc(x.src) + '）</span></li>').join('') + '</ul>' : '<p class="note">暂无经核实的合作方。</p>');
     $('#tc-detail').innerHTML = '<p class="tc-head"><b>' + esc(c.full) + '</b>　' + esc(c.region) + '</p><div class="tc-grid">' +
-      '<section><h4>技术路径</h4>' + path + '</section><section><h4>产品方式</h4>' + prod + '</section><section><h4>产业链影响</h4>' + impact + '</section></div>';
+      '<section><h4>节点详情</h4>' + path + '</section><section><h4>产品方式</h4>' + prod + '</section><section><h4>产业链影响</h4>' + impact + '</section></div>';
     if (c.curve) c.curve.series.forEach((s_, i) => mk('tc-curve-' + i, {
       grid: { left: 40, right: 16, top: 22, bottom: 26 }, tooltip: axisTip(),
       xAxis: catAxis(c.curve.x, { axisLabel: Object.assign({ interval: 0, fontSize: 11 }, TXT) }), yAxis: valAxis({ splitNumber: 2 }),
@@ -1483,6 +1460,9 @@
     if (ev) { selectEvent(+ev.dataset.ev); return; }
     const ge = t.closest('[data-go-ev]');
     if (ge) { goMarket(ge.dataset.goEv); return; }
+    const tn = t.closest('[data-tc-node]');
+    if (tn) { const q = tn.dataset.tcNode.split('|'), fromAll = state.techView === '全部'; showTechCo(q[0], +q[1]);
+      if (fromAll) { const tc = $('#tc-card'); if (tc) tc.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); } return; }
     const gt = t.closest('[data-go-tech]');
     if (gt) { const co = gt.dataset.goTech; state.techView = co; state.techNode = null; if (location.hash !== '#tech') location.hash = 'tech'; if (done.tech) showTechCo(co); const tc = $('#tc-card'); if (tc && done.tech) tc.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); return; }
     const mc = t.closest('.mx-c');
