@@ -22,5 +22,29 @@
   "url": "https://www.cfi.net.cn/p20261206000434.html",
   "key": "特斯拉|optimus",
   "status": "pending"
+ },
+ {
+  "id": "sd631e707",
+  "d": "2026-12-07",
+  "name": "豆包：剪映官方插件上线豆包一周使用次数超1000万",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "东方财富",
+  "url": "https://finance.eastmoney.com/a/202612073948825681.html",
+  "key": "字节|豆包",
+  "status": "pending"
+ },
+ {
+  "id": "s0ed95872",
+  "d": "2026-12-07",
+  "name": "机械设备行业周报：特斯拉机器人量产渐入佳境",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "问财·中国能源网",
+  "url": "http://news.10jqka.com.cn/19700122/c682595046.shtml",
+  "key": "特斯拉|机械设备行业周报特斯",
+  "status": "pending"
  }
 ]
