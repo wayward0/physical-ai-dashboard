@@ -995,7 +995,7 @@ def classify(pool: list[dict], ucfg: dict, purity: dict) -> None:
         if p.get("src_pool"):   # 分析师股票池：核心名单之内为核心，其余观察池
             core = k in POOL_CFG["core"]
             seg = (p.get("segs") or [""])[0]
-            why = ("核心：" + POOL_CFG["core"][k]) if core else ("观察池（" + seg + "）：" + p.get("desc", ""))
+            why = ("核心：" + POOL_CFG["core"][k]) if core else ("观察池：未选入核心名单。股票池分类：" + seg + "；业务：" + p.get("desc", ""))
             cand = list(p["othemes"])   # 主题只按股票池分类，不叠加研报提及
             p.update(themes=cand if core else [], watch=[] if core else cand, tier="core" if core else "watch", why=why, sources=["股票池（" + seg + "）"], share=share)
             continue
@@ -1441,8 +1441,12 @@ def main() -> None:
             rows.sort(key=lambda r: -(r["w"] or 0))
             wl = []
             for p in watch:
-                why_ = p["why"] if th in p.get("watch", []) else "流动性或上市时间未达标"
-                wl.append({"n": p["n"], "c": p["c"], "why": why_, "ytd": member_stat(px[p["id"]])["ytd"] if p["id"] in px else None})
+                if p.get("src_pool"):   # 股票池：原因只写事实，业务描述单列
+                    why_ = "未选入核心名单" if th in p.get("watch", []) else "核心名单内，流动性或上市时间未达标"
+                else:
+                    why_ = p["why"] if th in p.get("watch", []) else "流动性或上市时间未达标"
+                wl.append({"n": p["n"], "c": p["c"], "why": why_, "seg": "、".join(p.get("segs") or []), "biz": p.get("desc", ""),
+                           "ytd": member_stat(px[p["id"]])["ytd"] if p["id"] in px else None})
             b = norm_base(bench.get(m)).reindex(lv.index).ffill()
             cell = dict(stat(lv), theme=th, market=m, name=f"{m}{th}指数", n=len(rows), members=rows, watch=wl, rebal=res["rebal"],
                         dates=lv.index.tolist(), series=[r1(v, 1) for v in lv.tolist()],

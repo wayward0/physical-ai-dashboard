@@ -328,7 +328,7 @@
       box.innerHTML = !b ? '<p class="note">点击上面任意一格，查看该指数的成分和走势。</p>' : '<div class="idx-h"><div><h3>' + esc(b.market + b.theme + '指数') + '</h3><p class="sub">' +
         (b.market === '全球' ? '分市场指数不足两个，暂不合成' : '核心成分不足 3 只，暂不编制' + (b.core && b.core.length ? '（现有：' + b.core.map(esc).join('、') + '）' : '')) + '</p></div></div>' +
         '<p class="lead-note">指数内容：' + esc(INDEX_DESC[b.theme]) + '</p>' +
-        (b.watch && b.watch.length ? '<div class="block-h">观察池 ' + b.watch.length + ' 只</div>' + table([{ k: 'n', t: '公司', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'why', t: '未计入的原因', cls: 'muted' }], b.watch) : '');
+        (b.watch && b.watch.length ? '<div class="block-h">观察池 ' + b.watch.length + ' 只</div>' + table([{ k: 'n', t: '公司', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'why', t: '未计入的原因', cls: 'nowrap' }].concat(b.watch.some(w => w.seg) ? [{ k: 'biz', t: '分类与业务', f: r => (r.seg ? '<div class="nowrap">' + esc(r.seg) + '</div>' : '') + '<div class="muted">' + esc(r.biz || '') + '</div>' }] : []), b.watch) : '');
       return;
     }
     const stat = (l, v, cls) => '<div><div class="stat-l">' + l + '</div><div class="stat-v ' + (cls || '') + '">' + v + '</div></div>';
@@ -342,9 +342,9 @@
     ].concat(L.val.ok && !b.composite ? [{ k: 'main', t: '采用的倍数', cls: 'nowrap', f: r => mainCell(r) }, { k: 'pct', t: '市销率三年分位', cls: 'nowrap', f: r => pctBar(r.pct) }] : [])
       .concat(b.composite ? [] : [{ k: 'dp', t: '', f: r => deepBtn(poolIdx(r.c, b.market)) }])), state.idxMore ? b.members : b.members.slice(0, 10)) +
       (b.members.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="idxMore">' + (state.idxMore ? '收起' : '显示全部 ' + b.members.length + ' 只成分') + '</button></div>' : '') +
-      (b.watch && b.watch.length ? '<div class="block" style="margin-top:16px"><div class="block-h">观察池 ' + b.watch.length + ' 只：相关但暂不计入指数</div>' +
-        (state.idxWatch ? table([{ k: 'n', t: '公司', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'why', t: '未计入的原因', cls: 'muted' },
-          { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) }], b.watch)
+      (b.watch && b.watch.length ? '<div class="block" style="margin-top:16px"><div class="block-h">观察池 ' + b.watch.length + ' 只：在股票池中但暂不计入指数</div>' + (b.watch.some(w => w.seg) ? '<p class="note">核心名单每个方向只收业务最纯、与世界模型、机器人或自动驾驶直接相关的代表公司，其余留在观察池；核心名单内的公司还须满足流动性和上市时间要求才计入。</p>' : '') +
+        (state.idxWatch ? table([{ k: 'n', t: '公司', cls: 'strong nowrap' }, { k: 'c', t: '代码', cls: 'tnum nowrap muted' }, { k: 'why', t: '未计入的原因', cls: 'nowrap' }].concat(b.watch.some(w => w.seg) ? [{ k: 'biz', t: '分类与业务', f: r => (r.seg ? '<div class="nowrap">' + esc(r.seg) + '</div>' : '') + '<div class="muted">' + esc(r.biz || '') + '</div>' }] : []).concat([
+          { k: 'ytd', t: '年初至今', num: true, f: r => v(r.ytd) }]), b.watch)
           : '<p class="note">' + b.watch.slice(0, 12).map(w => esc(w.n)).join('、') + (b.watch.length > 12 ? ' 等' : '') + '</p>') +
         '<div class="more-row"><button type="button" class="btn-more" data-more="idxWatch">' + (state.idxWatch ? '收起' : '查看观察池和原因') + '</button></div></div>' : '');
     const desc = b.composite ? '美股、港股、A 股三个' + b.theme + '指数的合成。' + INDEX_DESC[b.theme] : INDEX_DESC[b.theme];
