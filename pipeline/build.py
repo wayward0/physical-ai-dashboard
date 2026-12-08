@@ -62,6 +62,7 @@ OFFICIAL = [
     {"key": "930851", "name": "中证云计算与大数据主题指数", "publisher": "中证指数公司"},
 ]
 THEMES = ["世界模型", "物理AI", "机器人"]
+POOL_CFG = json.loads((HERE / "pool.json").read_text(encoding="utf-8")) if (HERE / "pool.json").exists() else None   # 分析师整理的股票池
 
 
 def _env() -> dict:
@@ -133,7 +134,7 @@ def cached(key: str, fetchers, max_age_h: float = 20) -> pd.DataFrame | None:
 
 def stock_px(market: str, code: str) -> pd.DataFrame | None:
     if market == "A股":
-        pre = ("sh" if code[0] in "69" else "sz") + code
+        pre = ("bj" if code[:2] in ("92", "43", "83", "87") else "sh" if code[0] in "69" else "sz") + code
         fetchers = [
             ("新浪", lambda: call("stock_zh_a_hist_sina", symbol=pre, start_date=START, end_date=TODAY, adjust="qfq")),
             ("腾讯", lambda: call("stock_zh_a_hist_tx", symbol=pre, start_date=START, end_date=TODAY, adjust="qfq")),
@@ -898,7 +899,17 @@ def official_cons(code: str) -> list[dict]:
 
 
 def assemble_universe(cfg: dict, ucfg: dict) -> list[dict]:
-    """候选池 = 研报点名 + 对照组 + 中证官方主题指数成分 + 人工补充。同一只股票合并来源。"""
+    """候选池。有 pool.json（分析师整理的股票池）时以它为准，对照组照旧；否则按旧办法拼：研报点名 + 对照组 + 中证官方主题指数成分 + 人工补充。"""
+    if POOL_CFG:
+        reps = {f"{s['m']}:{s['c']}": s.get("in", []) for s in cfg["stocks"]}   # 保留研报点名的出处
+        pool = []
+        for s in POOL_CFG["stocks"]:
+            k = f"{s['m']}:{s['c']}"
+            pool.append({"n": s["n"], "c": s["c"], "m": s["m"], "l": ucfg["layer"].get(k, s["l"]), "in": reps.get(k, []), "control": False,
+                         "off": [], "othemes": s["themes"], "why": "", "segs": s.get("segs", []), "desc": s.get("desc", ""), "src_pool": True})
+        ids = {f"{p['m']}:{p['c']}" for p in pool}
+        # 股票池之外的公司（含原对照组）一律不收
+        return pool
     pool = [dict(s, control=False) for s in cfg["stocks"]] + [dict(c, control=True, **{"in": []}) for c in cfg["controls"]]
     by = {}
     for p in pool:
@@ -980,6 +991,13 @@ def classify(pool: list[dict], ucfg: dict, purity: dict) -> None:
                   (["券商研报"] if p["in"] else []) + (["人工补充"] if "人工补充" in p["off"] else [])
         if p["control"]:
             p.update(themes=[], watch=[], tier="control", why=p.get("note", ""))
+            continue
+        if p.get("src_pool"):   # 分析师股票池：核心名单之内为核心，其余观察池
+            core = k in POOL_CFG["core"]
+            seg = (p.get("segs") or [""])[0]
+            why = ("核心：" + POOL_CFG["core"][k]) if core else ("观察池（" + seg + "）：" + p.get("desc", ""))
+            cand = list(p["othemes"])   # 主题只按股票池分类，不叠加研报提及
+            p.update(themes=cand if core else [], watch=[] if core else cand, tier="core" if core else "watch", why=why, sources=["股票池（" + seg + "）"], share=share)
             continue
         if k in ucfg["weak"]:
             core, why = False, ucfg["weak"][k]
@@ -1357,7 +1375,7 @@ def main() -> None:
                 ISSUES.append(f"{p['n']} 的代码 {p['c']} 不在交易所名称表中，已剔除，待核对")
                 pool.remove(p)
             elif real != p["n"]:
-                if p["in"] or p["control"]:
+                if (p["in"] or p["control"]) and not p.get("src_pool"):
                     ISSUES.append(f"{p['n']} 的代码 {p['c']} 在交易所名称表中对应“{real}”，已剔除，待核对")
                     pool.remove(p)
                 else:
@@ -1417,7 +1435,7 @@ def main() -> None:
                 last_d = str(px[p["id"]]["date"].iloc[-1])
                 stale = (pd.Timestamp(lv.index[-1]) - pd.Timestamp(last_d)).days > 14
                 rows.append(dict(member_stat(px[p["id"]]), n=p["n"], c=p["c"], w=r1(res["weights"][p["id"]] * 100, 1),
-                                 cat="；".join(dict.fromkeys(x["cat"] for x in ins)) or "、".join(x for x in p["off"] if x != "人工补充") or "人工补充",
+                                 cat="、".join(p.get("segs") or []) if p.get("src_pool") else "；".join(dict.fromkeys(x["cat"] for x in ins)) or "、".join(x for x in p["off"] if x != "人工补充") or "人工补充",
                                  why=p["why"] + (f"；行情停更于 {last_d}（可能停牌），按最后价格保留至下次调整" if stale else ""),
                                  reps=list(dict.fromkeys(x["rep"] for x in ins))))
             rows.sort(key=lambda r: -(r["w"] or 0))
@@ -1718,8 +1736,9 @@ def main() -> None:
         "board": board,
         "chart": chart,
         "pool": [{k: p[k] for k in ["n", "c", "m", "l", "themes", "cats", "reps", "ok", "last", "show", "control"]} |
-                 {"note": p.get("note", ""), "tier": p.get("tier"), "watch": p.get("watch", []), "why": p.get("why", ""), "off": p.get("off", []), "share": p.get("share")} for p in pool],
-        "universe": {"rule": ucfg["rule"], "official": [o["name"] + "（" + o["code"] + "）" for o in ucfg["official"]], "base": INDEX_BASE, "point": INDEX_POINT},
+                 {"note": p.get("note", ""), "tier": p.get("tier"), "watch": p.get("watch", []), "why": p.get("why", ""), "off": p.get("off", []), "share": p.get("share"), "segs": p.get("segs", [])} for p in pool],
+        "universe": {"rule": ucfg["rule"], "official": [] if POOL_CFG else [o["name"] + "（" + o["code"] + "）" for o in ucfg["official"]],
+                     "source": (POOL_CFG["source"] + "（截至 " + POOL_CFG["asOf"] + "）") if POOL_CFG else "", "base": INDEX_BASE, "point": INDEX_POINT},
         "reports": reports,
         "rule": ucfg["rule"],
         "events": events,
