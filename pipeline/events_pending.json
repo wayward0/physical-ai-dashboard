@@ -58,5 +58,29 @@
   "url": "https://api3.cls.cn/share/article/2473934?app=&os=web&sv=698",
   "key": "特斯拉|cybercab",
   "status": "pending"
+ },
+ {
+  "id": "s32b4342f",
+  "d": "2026-12-08",
+  "name": "斩获全球顶会最佳论文：英伟达携 150+ 项 AI 成果惊艳亮相，医疗、气候、机器人全面开花",
+  "co": "英伟达",
+  "type": "产品发布",
+  "origin": "海外",
+  "src": "问财·IT之家",
+  "url": "http://news.10jqka.com.cn/19700122/c682628522.shtml",
+  "key": "英伟达|斩获全球顶会最佳论文",
+  "status": "pending"
+ },
+ {
+  "id": "s09dca267",
+  "d": "2026-12-08",
+  "name": "梅赛德斯-奔驰首批实现世界模型上车；特斯拉上海超级工厂第500万辆整车下线丨汽车早参",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "问财·每日经济新闻",
+  "url": "https://m.21jingji.com/article/20261208/herald/61b4c8d20e6a2539c747266ead8ce80b.html",
+  "key": "特斯拉|梅赛德斯奔驰首批实现",
+  "status": "pending"
  }
 ]
