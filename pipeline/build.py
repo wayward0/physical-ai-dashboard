@@ -1272,6 +1272,38 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
 
 
 CYC_HI, CYC_LO, CYC_EMA = 60, 40, 5   # 情绪周期：情绪分 5 日指数平滑后升破 60 进入升温，跌破 40 记退潮结束
+PHASES = ["冰点", "修复", "发酵", "高潮", "分歧", "退潮"]
+PH_TURN, PH_BANDS, PH_HY = 8, (35, 50, 62), 2   # 阶段：平滑值回撤/反弹超过 8 分才算转向；35/50/62 分档，越线 2 分才换档
+
+
+def mood_phases(E: list) -> list:
+    """每天的情绪阶段（PHASES 的序号）。方向：平滑值从最近的高点回落超过 PH_TURN 记为转弱，从最近的低点回升超过 PH_TURN 记为转强；
+    档位：≤35 冰点区，35–50 低位，50–62 中高位，≥62 高位（带 PH_HY 的回滞，避免在线附近来回跳）。
+    冰点区一律记冰点；转强时低位为修复、中高位为发酵、高位为高潮；转弱时中高位及以上为分歧、低位为退潮。"""
+    out, d, ext, z = [], 0, None, None
+    zone = lambda e: 0 if e <= PH_BANDS[0] else 1 if e < PH_BANDS[1] else 2 if e < PH_BANDS[2] else 3
+    for e in E:
+        if e is None:
+            out.append(None)
+            continue
+        if ext is None:
+            ext, d, z = e, (1 if e >= 50 else -1), zone(e)
+        if d > 0:
+            if e > ext:
+                ext = e
+            elif e < ext - PH_TURN:
+                d, ext = -1, e
+        else:
+            if e < ext:
+                ext = e
+            elif e > ext + PH_TURN:
+                d, ext = 1, e
+        while z < 3 and e >= PH_BANDS[z] + PH_HY:
+            z += 1
+        while z > 0 and e <= PH_BANDS[z - 1] - PH_HY:
+            z -= 1
+        out.append(0 if z == 0 else (1 if z == 1 else 3 if z == 3 else 2) if d > 0 else (4 if z >= 2 else 5))
+    return out
 
 
 def mood_backtest(dates, hist, lo, day, PARTS, pctl, win, C, U, S, meta, board) -> dict:
@@ -1358,8 +1390,14 @@ def mood_backtest(dates, hist, lo, day, PARTS, pctl, win, C, U, S, meta, board) 
                     "ztUp": int(U.iloc[ia + 1: ip + 1].values.sum()), "ztAll": int(zc.sum()), "ztMax": max(zs), "ztMaxD": dates[I[km]],
                     "h": hmax, "lead": lead, "ixU": ret(IX, ia, ip), "ixD": ret(IX, ip, ib), "plU": ret(PL, ia, ip), "plD": ret(PL, ip, ib),
                     "p5": ret(IX, ip, ip + 5), "lay": lay, "st": st_})
+    def top(i: int) -> str:   # 当天连板最高的股票（≥2 板，最多 2 只）
+        h = int(S.iloc[i].max())
+        return "、".join(meta[x]["n"] for x in S.columns[S.iloc[i] == h][:2]) if h >= 2 else ""
+    hh = [allh[i - 1] for i in I]
     return {"ok": True, "d": [dates[i] for i in I], "s": Sc, "e": [r1(x, 1) if x is not None else None for x in E],
-            "zt": [allh[i - 1]["zt"] for i in I], "h": H, "ix": [r1(IX[i], 1) if IX[i] else None for i in I],
+            "ph": mood_phases(E), "phases": PHASES,
+            "zt": [o["zt"] for o in hh], "dt": [o["dt"] for o in hh], "zb": [o["zb"] for o in hh], "seal": [o.get("seal") for o in hh],
+            "pr": [o.get("promoAll") for o in hh], "top": [top(i) for i in I], "h": H, "ix": [r1(IX[i], 1) if IX[i] else None for i in I],
             "cyc": out, "sm": sm, "hi": CYC_HI, "lo": CYC_LO, "ema": CYC_EMA, "labels": MOOD_LABELS, "idxName": "A股物理AI指数", "win": win}
 
 
