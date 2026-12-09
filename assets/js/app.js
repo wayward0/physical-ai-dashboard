@@ -37,7 +37,7 @@
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false,
-    win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', evTime: '全部', evFrom: '', evTo: '', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '核心指数', poolMore: false,
+    win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', evTime: '近 1 年', evFrom: '', evTo: '', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '核心指数', poolMore: false,
     sel: savedSel.length ? savedSel : defaultSel(),
     cell: null, techCo: (L.tech && L.tech.companies[0] && L.tech.companies[0].co) || '', techWin: '1D', techProd: null
   };
@@ -1233,7 +1233,7 @@
   function goMarket(co, evId) {
     state.evCo = L.evco.focus.indexOf(co) > -1 ? co : '全部';
     state.cell = evId ? { e: evId, s: 'A股' } : null;
-    if (evId) ['evType', 'evGrade', 'evOrigin', 'evTime'].forEach(g => { state[g] = '全部'; });
+    if (evId) { ['evType', 'evGrade', 'evOrigin'].forEach(g => { state[g] = '全部'; }); const x = evById(evId); state.evTime = x && x.e.d >= monthsAgo(12) ? '近 1 年' : '全部'; }
     location.hash = 'market';
     if (done.market) { drawEvTime(); ['evCo', 'evType', 'evGrade', 'evOrigin', 'evTime'].forEach(g => $$('[data-seg="' + g + '"] .seg-b').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === state[g]))); drawMatrix(); drawCell(); }
   }
@@ -1558,7 +1558,7 @@
         e.cpt.map(r => '<tr><td>' + esc(r[0]) + '</td><td class="num">' + v(r[1]) + '</td><td class="num">' + v(r[2]) + '</td><td class="num">' + v(r[3]) + '</td></tr>').join('') + '</tbody></table>' : '') +
       (e.ment ? '<div class="block-h">新闻提及（事件前 3 天至后 10 天，个股新闻里提到该公司或产品）</div><ul class="ev-ment">' +
         e.ment.map(m => '<li><b>' + esc(m[1]) + '</b> <span class="muted">' + esc(m[4]) + '</span> ' + (m[3] ? '<a href="' + esc(m[3]) + '" target="_blank" rel="noopener">' + esc(m[2]) + '</a>' : esc(m[2])) + '</li>').join('') + '</ul>' : '') +
-      (e.url ? '<p class="note">来源：<a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.src || '原文') + '</a>' + (e.auto ? '（每日扫描自动收录，' + esc(e.review || '') + '）' : '') + '</p>' : '') + '</div></div></div>';
+      (e.url ? '<p class="note">来源：<a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.src || '原文') + '</a></p>' : '') + '</div></div></div>';
   }
   function drawCell() {
     const box = $('#mx-detail');
