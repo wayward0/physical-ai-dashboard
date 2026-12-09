@@ -30,7 +30,7 @@
   const savedSel = (store.get('pai.sel2', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
-    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btRange: '近半年', btMode: '按天', btCyc: null, btStMore: false, btTblMore: false,
+    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btRange: '近3月', btMode: '按天', btCyc: null, btStMore: false, btTblMore: false,
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
@@ -436,8 +436,8 @@
     const cmpRow = '<div class="bt-cmp">' + cmp.map(([l, k], i) => '<div class="' + (i ? '' : 'is-now') + '"><div class="stat-l">' + (l || B.d[k] + ' 收盘') + (l ? ' <span class="muted">' + md(B.d[k]) + '</span>' : '') + '</div>' +
       '<div class="bt-cmp-v"><b style="color:' + (MOOD_C[btLabel(B.s[k])] || C.ink) + '">' + (B.s[k] == null ? '—' : B.s[k]) + '</b>' + phChip(btPh(k)) + '</div></div>').join('') + '</div>';
     /* 2. 主图 or 各轮对比 */
-    const chart = state.btMode === '各轮对比' ? '<div class="chart" id="bt-ov" style="height:250px"></div>' : '<div class="chart" id="bt-chart" style="height:420px"></div>' +
-      '<div class="bt-key">' + Object.keys(PH_C).map(p => '<span><i style="background:' + PH_C[p] + '"></i>' + p + '</span>').join('') + '<span class="muted">上方色带为每天的阶段；柱子为当天情绪分（红 ≥80 高潮、蓝 <20 冰点）；黑线为 5 日平滑</span></div>';
+    const chart = state.btMode === '各轮对比' ? '<div class="chart" id="bt-ov" style="height:250px"></div>' : '<div class="chart" id="bt-chart" style="height:280px"></div>' +
+      '<div class="bt-key">' + Object.keys(PH_C).map(p => '<span><i style="background:' + PH_C[p] + '"></i>' + p + '</span>').join('') + '<span class="muted">折线为每天的情绪分，背景颜色为当天所处阶段；点图中任意一天查看所在的一轮</span></div>';
     /* 3. 选中一轮 */
     let det = '<p class="note">所选时间范围内没有情绪周期。</p>', stT = '';
     if (sel) {
@@ -481,40 +481,27 @@
       (ks.length > 15 ? '<div class="more-row"><button type="button" class="btn-more" data-more="btTblMore">' + (state.btTblMore ? '收起' : '显示全部 ' + ks.length + ' 天') + '</button></div>' : '');
     box.innerHTML = cmpRow + chart + '<div class="cyc-grid"><div class="cyc-det">' + det + '</div><div class="cyc-det">' + stT + '</div></div>' + tbl;
     if (state.btMode === '各轮对比') { drawBtOv(B, cyc, sel, co); return; }
-    /* 主图：上 = 每天情绪分（柱）+ 5 日平滑（线）+ 每轮底色；中 = 阶段色带；下 = 涨停家数 + 指数 */
-    const d = B.d, ph = d.map((x, k) => btPh(k));
-    const bands = all.filter(c => c.kb >= 0).map((c, i) => [{ xAxis: d[c.ka], name: '第' + c.no + '轮', itemStyle: { color: c === sel ? 'rgba(42,98,184,.10)' : (i % 2 ? 'rgba(19,28,46,.035)' : 'rgba(0,0,0,0)') } }, { xAxis: d[c.kb] }]);
-    const zs = { startValue: d[k0], endValue: d[n - 1] }, el = $('#bt-chart'), off = el.clientWidth < 600 ? 22 : 0;   /* 窄屏图例换行，整体下移 */
-    if (off) el.style.height = 420 + off + 'px';
+    /* 主图：每天的情绪分（折线），背景按阶段着色；连续 3 天以上的阶段标出名称 */
+    const d = B.d, tint = (hex, a) => 'rgba(' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',') + ',' + a + ')';
+    const runs = [];
+    for (let k = 0; k < n; k++) { const p = btPh(k); if (!p) continue; const r = runs[runs.length - 1]; if (r && r.p === p && r.b === k - 1) r.b = k; else runs.push({ p, a: k, b: k }); }
     mk('bt-chart', {
-      tooltip: axisTip({ formatter: ps => { const k = ps[0].dataIndex, c = btCycOf(all, k); return '<b>' + d[k] + '</b>　' + (btPh(k) || '') +
-        '<br>情绪分 ' + (B.s[k] == null ? '—' : B.s[k] + '（' + btLabel(B.s[k]) + '）') + ' · 平滑 ' + (B.e[k] == null ? '—' : Math.round(B.e[k])) +
-        (c ? '<br>第 ' + c.no + ' 轮 · ' + (k <= c.kp ? '升温第 ' + (k - c.ka) : '退潮第 ' + (k - c.kp)) + ' 天' : '') +
-        '<br>涨停 ' + B.zt[k] + ' · 跌停 ' + B.dt[k] + ' · 最高 ' + B.h[k] + ' 板' + (B.top[k] ? '（' + esc(B.top[k]) + '）' : '') +
-        (ixd(k) != null ? '<br>' + esc(B.idxName) + ' ' + pct(ixd(k), 2) : ''); } }),
-      axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      legend: legend({ data: ['情绪分', '5 日平滑', '涨停家数', B.idxName] }),
-      grid: [{ left: 44, right: 50, top: 34 + off, height: 190 }, { left: 44, right: 50, top: 232 + off, height: 14 }, { left: 44, right: 50, top: 262 + off, height: 92 }],
-      xAxis: [0, 1, 2].map(g => catAxis(d, { gridIndex: g, axisLabel: g === 2 ? Object.assign({ formatter: x => x.slice(2) }, TXT) : { show: false }, axisTick: { show: g === 2 }, axisLine: { show: g !== 1 } })),
-      yAxis: [valAxis({ gridIndex: 0, min: 0, max: 100, interval: 20 }), valAxis({ gridIndex: 1, show: false, min: 0, max: 1 }),
-        valAxis({ gridIndex: 2, minInterval: 1, splitNumber: 2 }), valAxis({ gridIndex: 2, scale: true, splitNumber: 2, position: 'right', splitLine: { show: false } })],
-      dataZoom: [Object.assign({ type: 'inside', xAxisIndex: [0, 1, 2] }, zs), Object.assign({ type: 'slider', xAxisIndex: [0, 1, 2], height: 16, bottom: 4, borderColor: 'transparent', fillerColor: 'rgba(42,98,184,.12)', showDetail: false }, zs)],
-      series: [
-        { name: '情绪分', type: 'bar', xAxisIndex: 0, yAxisIndex: 0, barCategoryGap: '20%', data: B.s.map(v => ({ value: v, itemStyle: { color: v == null ? '#c3c8d3' : v >= 80 ? C.up : v < 20 ? C.blue : '#c9d0dc' } })), itemStyle: { color: '#c9d0dc' },
-          markArea: { silent: true, label: { show: true, position: 'insideTop', color: C.ink3, fontSize: 11 }, data: bands } },
-        lineSeries('5 日平滑', B.e, C.ink, { xAxisIndex: 0, yAxisIndex: 0, lineStyle: { width: 1.8, color: C.ink },
-          markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', color: C.axis, width: 1 }, data: [{ yAxis: B.lo }, { yAxis: B.hi }] } }),
-        { name: '阶段', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, barCategoryGap: 0, data: ph.map(p => ({ value: p ? 1 : 0, itemStyle: { color: PH_C[p] || 'transparent' } })), tooltip: { show: false } },
-        barSeries('涨停家数', B.zt, C.up, { xAxisIndex: 2, yAxisIndex: 2, barMaxWidth: 8 }),
-        lineSeries(B.idxName, B.ix, C.blue, { xAxisIndex: 2, yAxisIndex: 3, lineStyle: { width: 1.5, color: C.blue } })
-      ]
+      tooltip: axisTip({ formatter: ps => { const k = ps[0].dataIndex; return '<b>' + d[k] + '</b>　' + (btPh(k) || '') + '<br>情绪分 ' + (B.s[k] == null ? '—' : B.s[k]) +
+        '<br>涨停 ' + B.zt[k] + ' · 跌停 ' + B.dt[k] + ' · 最高 ' + B.h[k] + ' 板' + (B.top[k] ? '（' + esc(B.top[k]) + '）' : ''); } }),
+      grid: { left: 40, right: 16, top: 16, bottom: 28 },
+      xAxis: catAxis(d, { boundaryGap: false, axisLabel: Object.assign({ formatter: x => x.slice(5) }, TXT) }),
+      yAxis: valAxis({ min: 0, max: 100, interval: 20 }),
+      dataZoom: [{ type: 'inside', startValue: d[k0], endValue: d[n - 1] }],
+      series: [lineSeries('情绪分', B.s, C.ink, { lineStyle: { width: 1.6, color: C.ink }, showSymbol: true, symbolSize: 4,
+        markArea: { silent: true, label: { position: 'insideTop', color: C.ink2, fontSize: 11 },
+          data: runs.map(r => [{ xAxis: d[r.a], name: r.b - r.a >= 2 ? r.p : '', itemStyle: { color: tint(PH_C[r.p], 0.22) } }, { xAxis: d[Math.min(n - 1, r.b + 1)] }]) } })]
     });
     const ch = charts['bt-chart'];
     if (ch) {
       ch.getZr().off('click');
       ch.getZr().on('click', ev => {
         const pt = [ev.offsetX, ev.offsetY];
-        if (![0, 1, 2].some(g => ch.containPixel({ gridIndex: g }, pt))) return;
+        if (!ch.containPixel('grid', pt)) return;
         const c = btCycOf(all, Math.round(ch.convertFromPixel({ seriesIndex: 0 }, pt)[0]));
         if (c) selCyc(c.ka);
       });
