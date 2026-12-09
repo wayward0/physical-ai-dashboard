@@ -738,10 +738,12 @@
         { k: 'lead', t: '领涨', cls: 'nowrap', f: r => esc(r.lead.n) + ' <span class="' + dir(r.lead.chg) + '">' + pct(r.lead.chg, 1) + '</span>' }
       ], m.layers);
     const MV = { 封涨停板: 'up', 打开涨停板: '', 火箭发射: 'up', 大笔买入: 'up', 高台跳水: 'down', 大笔卖出: 'down', 封跌停板: 'down' };
-    const moves = m.past ? '<p class="note">盘口异动只有最新一个交易日的数据。</p>' : m.moves == null ? '<p class="note">本次没有取到盘口异动（交易时间内或接口失败时不显示）。</p>' : !m.moves.length ? '<p class="note">候选池今天没有盘口异动。</p>' :
+    const mvOld = !m.past && m.moves && m.movesD && m.movesD !== m.asOf;   /* 异动和盘面不是同一天（日线还没更新到异动那天） */
+    const moves = m.past ? '<p class="note">盘口异动只有最新一个交易日的数据。</p>' : mvOld ? '<p class="note">这次取到的盘口异动是 ' + esc(m.movesD) + ' 的，和当前盘面（' + esc(m.asOf) + '）不是同一天，暂不显示；盘中刷新或下次更新后会对上。</p>' :
+      m.moves == null ? '<p class="note">没有取到盘口异动（东方财富接口失败），稍后点右上角刷新再试。</p>' : !m.moves.length ? '<p class="note">候选池今天没有盘口异动。</p>' :
       Object.keys(MV).map(tp => { const xs = m.moves.filter(x => x.type === tp); if (!/板$/.test(tp)) xs.sort((a, b) => b.k - a.k || (a.t < b.t ? -1 : 1)); return xs.length ? '<div class="mood-lad"><div class="mood-h"><b class="' + MV[tp] + '">' + tp + '</b><span class="muted">' + xs.length + ' 只</span></div><div>' +
         xs.slice(0, 6).map(x => '<span class="mood-chip' + (x.tier === 'core' ? ' is-core' : '') + '" title="首次 ' + x.t + '，当天共 ' + x.k + ' 次">' + esc(x.n) + ' <i class="tnum">' + x.t + (x.k > 1 ? ' ×' + x.k : '') + '</i></span>').join('') + (xs.length > 6 ? '<span class="muted"> 等 ' + xs.length + ' 只</span>' : '') + '</div></div>' : ''; }).join('') +
-      '<p class="mood-parts">东方财富盘口异动，候选池内股票；封板、开板按时间排，其余按出现次数排；时间为当天首次出现，×N 为出现次数。只有当天数据。</p>';
+      '<p class="mood-parts">东方财富盘口异动，候选池内股票；封板、开板按时间排，其余按出现次数排；时间为当天首次出现，×N 为出现次数。只有当天数据，盘中每 3 分钟更新。</p>';
     const rel_ = h => (m.past ? h.replace(/今日/g, '当日').replace(/今天/g, '当天').replace(/昨日|昨天/g, '前一日') : h);
     $('#mood').innerHTML = rel_(tiles +
       '<div class="mood-grid">' +
@@ -1852,8 +1854,30 @@
     res.forEach(b => Object.assign(out, parseQ(dec.decode(b))));
     return out;
   }
+  /* 盘口异动：浏览器直接取东方财富（push2ex，允许跨域，非官方接口），类型同 build.py 的 MOVE_TYPES；约 450KB，盘中最多 3 分钟取一次 */
+  const MV_T = { 4: '封涨停板', 16: '打开涨停板', 8201: '火箭发射', 8193: '大笔买入', 8203: '高台跳水', 8194: '大笔卖出', 8: '封跌停板' };
+  async function fetchMoves(force) {
+    if (!force && RT.mv && Date.now() - RT.mv.at < 180000) return RT.mv.list;
+    const r = await fetch('https://push2ex.eastmoney.com/getAllStockChanges?type=' + Object.keys(MV_T).join(',') +
+      '&pageindex=0&pagesize=6000&ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wzchanges', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json(), all = j && j.data && j.data.allstock;
+    if (!Array.isArray(all)) throw new Error('bad data');
+    const by = {}, agg = {};
+    L.pool.forEach(p => { if (p.m === 'A股' && !p.control) by[p.c] = p; });
+    all.forEach(x => {
+      const p = by[x.c], tp = MV_T[x.t];
+      if (!p || !tp) return;
+      const hh = String(x.tm).padStart(6, '0'), tm = hh.slice(0, 2) + ':' + hh.slice(2, 4), k = x.c + '|' + tp;
+      const a = agg[k] || (agg[k] = { t: tm, c: x.c, n: p.n, tier: p.tier, type: tp, k: 0 });
+      a.k += 1; if (tm < a.t) a.t = tm;
+    });
+    const list = Object.values(agg).sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+    RT.mv = { at: Date.now(), list };
+    return list;
+  }
   /* 今日盘面：口径同 build.py market_mood 的 day()，“昨天”的状态取自 tape.rt.base */
-  function rtTape(q) {
+  function rtTape(q, mv) {
     const T0 = ORIG.tape;
     if (!T0 || !T0.ok || !T0.rt) return null;
     const rt = T0.rt;
@@ -1921,7 +1945,9 @@
     return Object.assign({}, T0, {
       asOf: day, live: tm, n, nCore: rows.filter(r => r.p.tier === 'core').length, nWatch: rows.filter(r => r.p.tier !== 'core').length,
       today: o, yday: { zt: ty.zt, zb: ty.zb, dt: ty.dt, seal: ty.seal, height: ty.height, upRatio: ty.upRatio, score: ty.score, label: ty.label, promoAll: ty.promoAll },
-      series, rel5, ladder, layers, moves: null,
+      series, rel5, ladder, layers,
+      /* 异动接口不带日期，每天 9:15 切到当天：交易日 9:15 以后盘面还停在前一天时，取到的异动已经是当天的，不能配 */
+      moves: mv && !(bjNow().getUTCDay() % 6 && bjMin() >= 555 && day !== bjDay()) ? mv : null, movesD: day,
       days: Object.assign({}, T0.days, { [T0.asOf]: { today: T0.today, yday: T0.yday, ladder: T0.ladder, broke: T0.broke, down: T0.down, trend: T0.trend, layers: T0.layers, themes: T0.themes, rel5: T0.rel5, movers: T0.movers, seal20: T0.seal20 } }),
       seal20: T0.seal20,
       broke: rows.filter(r => r.zb).map(r => Object.assign(pick(r), { chg: r2(r.r * 100) })),
@@ -1990,10 +2016,10 @@
     RT.busy = true; RT.msg = ''; drawRtBar();
     try {
       const codes = Array.from(new Set(L.pool.map(tcCode).concat(ORIG.tape && ORIG.tape.rt ? [ORIG.tape.rt.bench] : [])));
-      const q = await fetchQuotes(codes);
+      const [q, mv] = await Promise.all([fetchQuotes(codes), fetchMoves(manual).catch(() => null)]);
       const k = rtPool(q);
       rtBoard(q);
-      const T = rtTape(q);
+      const T = rtTape(q, mv);
       L.tape = T || ORIG.tape;
       RT.live = T ? T.live : '';   /* A 股盘面重算了才显示时间 */
       RT.k = k;

@@ -1554,6 +1554,8 @@ def tape_extras(tape: dict, pool: list[dict]) -> dict:
                 ISSUES.append(f"东财盘口异动（{t}）取数失败（{type(e).__name__}）")
         if ok:
             tape["moves"] = sorted(agg.values(), key=lambda x: x["t"])
+            # 接口只给当天时间、不带日期：交易日收盘后取到的是今天的，其余时段是最近一个交易日（即日线最新一天）
+            tape["movesD"] = dt.date.today().isoformat() if now.weekday() < 5 and now.time() > dt.time(15, 5) else d
     return tape
 
 
