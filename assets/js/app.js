@@ -30,7 +30,7 @@
   const savedSel = (store.get('pai.sel2', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
-    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btRange: '近1年', btHeat: '情绪分', btCyc: null, btStMore: false,
+    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btRange: '近1年', btCyc: null, btStMore: false,
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
@@ -409,115 +409,97 @@
   on.idxRange = () => { drawIdxCustom(); drawBoard(); drawIndex(); };
   /* ───────────── 情绪周期 ─────────────
      数据见 build.py mood_backtest：情绪分 5 日平滑后升破 60 进入升温，跌破 40 一轮结束；每轮 = 低点 → 高点 → 下一个低点 */
-  const HEAT = {
-    '情绪分': { f: k => L.moodbt.s[k], bins: [[20, '#2a62b8', '冰点 <20'], [40, '#9db8e4', '偏冷'], [60, '#e3e6ec', '中性'], [80, '#f0b25a', '偏热'], [1e9, '#c5302b', '高潮 ≥80']] },
-    '涨停家数': { f: k => L.moodbt.zt[k], bins: [[1, '#eef0f3', '0'], [3, '#f6d3bd', '1–2'], [7, '#ee9a72', '3–6'], [10, '#d65a3a', '7–9'], [1e9, '#a01d19', '≥10']] }
-  };
-  const heatOf = v => (v == null ? null : HEAT[state.btHeat].bins.find(x => v < x[0]));
   function btView() {
     const B = L.moodbt, n = B.d.length, k0 = state.btRange === '近1年' ? Math.max(0, n - 250) : 0;
     const cyc = B.cyc.map((c, i) => Object.assign({ no: i + 1 }, c)).filter(c => c.kb >= k0);
     const sel = cyc.find(c => c.ka === state.btCyc) || cyc[cyc.length - 1] || null;
     return { B, n, k0, cyc, sel };
   }
-  const cycAt = (cyc, k) => cyc.find(c => k > c.ka && k <= c.kb) || cyc.find(c => k === c.ka) || null;
-  function btCalendar(v) {
-    const { B, n, k0, sel } = v, idx = {};
-    for (let k = k0; k < n; k++) idx[B.d[k]] = k;
-    const t = new Date(B.d[k0] + 'T00:00:00Z'), end = new Date(B.d[n - 1] + 'T00:00:00Z');
-    t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
-    const all = state.btRange !== '近1年';
-    let cells = '', months = '', col = 0, lastM = '';
-    for (; t <= end; t.setUTCDate(t.getUTCDate() + 1)) {
-      const w = t.getUTCDay();
-      if (w === 0 || w === 6) continue;
-      const ds = t.toISOString().slice(0, 10);
-      if (w === 1 || !col) {
-        col++;
-        const m = ds.slice(0, 7), mm = +m.slice(5);
-        if (m !== lastM) { if (!all || mm % 3 === 1) months += '<span style="grid-column:' + col + '">' + (mm === 1 || !lastM ? m.slice(2, 4) + '年' : '') + mm + '月</span>'; lastM = m; }
-      }
-      const k = idx[ds], pos = 'grid-column:' + col + ';grid-row:' + w;
-      if (k == null) { cells += '<i style="' + pos + '"></i>'; continue; }
-      const hb = heatOf(HEAT[state.btHeat].f(k)), inSel = sel && k >= sel.ka && k <= sel.kb;
-      cells += '<b class="' + (inSel ? (k <= sel.kp ? 'is-up' : 'is-dn') : '') + '" style="' + pos + ';background:' + (hb ? hb[1] : 'transparent') + '" data-btk="' + k + '" title="' +
-        esc(ds + ' · 情绪分 ' + (B.s[k] == null ? '—' : B.s[k]) + '（平滑 ' + (B.e[k] == null ? '—' : Math.round(B.e[k])) + '）· 涨停 ' + B.zt[k] + ' 家 · 最高 ' + B.h[k] + ' 板') + '"></b>';
-    }
-    return '<div class="cal-hm" style="--cols:' + col + '"><div class="cal-hm-m">' + months + '</div><div class="cal-hm-g">' + cells + '</div></div>' +
-      '<div class="cal-hm-key">' + HEAT[state.btHeat].bins.map(x => '<span><i style="background:' + x[1] + '"></i>' + esc(x[2]) + '</span>').join('') +
-      '<span><i class="k-up"></i>选中这一轮的升温</span><span><i class="k-dn"></i>退潮</span></div>';
-  }
+  function selCyc(ka) { state.btCyc = ka; state.btStMore = false; drawBt(); }
   function drawBt() {
     const box = $('#bt'), Bm = L.moodbt;
     if (!box || !Bm || !Bm.ok) return;
-    const v = btView(), { B, k0, cyc, sel } = v;
+    const { B, n, cyc, sel } = btView();
     const sg = (x, d) => (x == null ? '—' : '<span class="' + dir(x) + '">' + pct(x, d == null ? 1 : d) + '</span>');
     const avg = xs => { const ys = xs.filter(x => x != null); return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : null; };
     const co = c => B.sm[c] || [c, '', ''];
     const nm = c => '<span class="' + (co(c)[2] === 'core' ? 'mood-core' : '') + '">' + esc(co(c)[0]) + '</span>';
-    const md2 = k => B.d[k].slice(5);
     const done_ = cyc.filter(c => !c.ph), p5 = cyc.map(c => c.p5).filter(x => x != null);
     const sum = '<div class="bt-sum"><span><b>' + cyc.length + '</b> 轮</span>' +
       (done_.length ? '<span>已结束的平均升温 <b>' + Math.round(avg(done_.map(c => c.up))) + '</b> 天、退潮 <b>' + Math.round(avg(done_.map(c => c.dn))) + '</b> 天</span>' : '') +
-      (p5.length ? '<span>高点后 5 日 ' + esc(B.idxName) + '平均 ' + sg(avg(p5)) + '，上涨 <b>' + p5.filter(x => x > 0).length + '</b> / ' + p5.length + ' 轮</span>' : '') + '</div>';
+      (p5.length ? '<span>高点后 5 日指数平均 ' + sg(avg(p5)) + '，上涨 <b>' + p5.filter(x => x > 0).length + '</b> / ' + p5.length + ' 轮</span>' : '') + '</div>';
     const ph = c => (c.ph === 'up' ? '<span class="tag tag--now">升温中</span>' : c.ph === 'down' ? '<span class="tag">退潮中</span>' : '');
-    const leadTxt = c => (c.lead.length ? nm(c.lead[0].c) + ' ' + c.h + ' 板' + (c.lead.length > 1 ? ' 等' : '') : '无连板');
-    const mainL = c => { const ks = Object.keys(c.lay).sort((a, b) => c.lay[b] - c.lay[a]); return ks.length ? esc(ks[0]) : '—'; };
-    const list = '<div class="cyc-list">' + cyc.slice().reverse().map(c =>
-      '<button type="button" class="cyc-card" data-cyc="' + c.ka + '" aria-pressed="' + (c === sel) + '">' +
-      '<div class="cyc-h"><b>第 ' + c.no + ' 轮</b>' + ph(c) + '<span class="muted tnum">' + md2(c.ka) + ' → ' + md2(c.kp) + ' → ' + (c.ph ? '至今' : md2(c.kb)) + '</span></div>' +
-      '<div class="cyc-m">升温 ' + c.up + ' 天 · 退潮 ' + c.dn + ' 天 · 涨停 ' + c.ztAll + ' 家次</div>' +
-      '<div class="cyc-m">指数 ' + sg(c.ixU) + ' / ' + sg(c.ixD) + '</div>' +
-      '<div class="cyc-m">龙头 ' + leadTxt(c) + ' · 主线 ' + mainL(c) + '</div></button>').join('') + '</div>';
-    let det = '<p class="note">所选时间范围内没有完整的情绪周期。</p>';
+    let det = '<p class="note">所选时间范围内没有情绪周期。</p>', rest = '';
     if (sel) {
-      const c = sel, stat = (l, x, cls) => '<div><div class="stat-l">' + l + '</div><div class="stat-v ' + (cls || '') + '">' + x + '</div></div>';
+      const c = sel, stat = (l, x) => '<div><div class="stat-l">' + l + '</div><div class="stat-v">' + x + '</div></div>';
       const lays = Object.keys(c.lay).sort((a, b) => c.lay[b] - c.lay[a]).map(k => ({ n: k, v: c.lay[k] }));
-      const st = c.st, dn = st.filter(r => r[4] != null && c.dn > 0).slice().sort((a, b) => b[4] - a[4]);
-      det = '<div class="cyc-dh"><b>第 ' + c.no + ' 轮</b>' + ph(c) + '<span class="muted tnum">' + B.d[c.ka] + ' 低点 → ' + B.d[c.kp] + ' 高点 → ' + (c.ph ? '至今' : B.d[c.kb] + ' 低点') + '</span></div>' +
-        '<div class="stats cyc-stats">' + stat('升温 / 退潮', c.up + ' / ' + c.dn + ' 天') + stat('涨停峰值', c.ztMax + ' 家 <small class="muted">' + md(c.ztMaxD) + '</small>') + stat('最高连板', c.h ? c.h + ' 板' : '—') +
-        stat('指数 升温 / 退潮', sg(c.ixU) + ' / ' + sg(c.ixD)) + '</div>' +
+      const st = c.st, dn = c.dn > 0 ? st.filter(r => r[4] != null).slice().sort((a, b) => b[4] - a[4]) : [];
+      det = '<div class="cyc-dh"><b>第 ' + c.no + ' 轮</b>' + ph(c) + '</div>' +
+        '<p class="muted tnum cyc-dd">' + B.d[c.ka] + ' 低点 → ' + B.d[c.kp] + ' 高点 → ' + (c.ph ? '至今' : B.d[c.kb] + ' 低点') + '</p>' +
+        '<div class="stats cyc-stats">' + stat('升温 / 退潮', c.up + ' / ' + c.dn + ' 天') + stat('指数 升温 / 退潮', sg(c.ixU) + ' / ' + sg(c.ixD)) +
+        stat('涨停峰值', c.ztMax + ' 家 <small class="muted">' + md(c.ztMaxD) + '</small>') + stat('最高连板', c.h ? c.h + ' 板' : '—') + '</div>' +
         (c.lead.length ? '<div class="cyc-lead"><span class="muted">龙头</span>' + c.lead.map(l => '<span>' + nm(l.c) + ' <b>' + c.h + ' 板</b> <span class="muted">' + md(l.d) + '</span>' + (l.a5 != null ? ' · 之后 5 日 ' + sg(l.a5) : '') + '</span>').join('') + '</div>' : '') +
-        (lays.length ? '<div class="block-h">主线：各环节涨停家次</div>' + barList(lays, { nameW: 56, valW: 40 }) : '') +
-        '<div class="block-h">核心票</div>' + table([
-          { k: 'c', t: '公司', cls: 'strong nowrap', f: r => nm(r[0]) + ' <span class="muted">' + esc(r[0]) + '</span>' },
-          { k: 'l', t: '环节', cls: 'nowrap muted', f: r => esc(co(r[0])[1]) },
-          { k: 'zt', t: '涨停', num: true, f: r => r[1] || '—' },
-          { k: 'h', t: '最高连板', num: true, f: r => (r[2] ? r[2] + ' 板' : '—') },
-          { k: 'u', t: '升温期', num: true, f: r => sg(r[3]) },
-          { k: 'd', t: '退潮期', num: true, f: r => (c.dn ? sg(r[4]) : '—') }
-        ], state.btStMore ? st : st.slice(0, 10)) +
+        (lays.length ? '<div class="block-h">主线：各环节涨停家次</div>' + barList(lays.slice(0, 6), { nameW: 56, valW: 40 }) : '');
+      rest = '<div class="block-h cyc-th">第 ' + c.no + ' 轮核心票</div>' + table([
+        { k: 'c', t: '公司', cls: 'strong nowrap', f: r => nm(r[0]) + ' <span class="muted">' + esc(r[0]) + '</span>' },
+        { k: 'l', t: '环节', cls: 'nowrap muted', f: r => esc(co(r[0])[1]) },
+        { k: 'zt', t: '涨停', num: true, f: r => r[1] || '—' },
+        { k: 'h', t: '最高连板', num: true, f: r => (r[2] ? r[2] + ' 板' : '—') },
+        { k: 'u', t: '升温期', num: true, f: r => sg(r[3]) },
+        { k: 'd', t: '退潮期', num: true, f: r => (c.dn ? sg(r[4]) : '—') }
+      ], state.btStMore ? st : st.slice(0, 10)) +
         (st.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="btStMore">' + (state.btStMore ? '收起' : '显示全部 ' + st.length + ' 只') + '</button></div>' : '') +
         (dn.length >= 4 ? '<p class="mood-parts">退潮期最抗跌：' + dn.slice(0, 3).map(r => esc(co(r[0])[0]) + ' ' + pct(r[4], 1)).join('、') + '；跌得最多：' + dn.slice(-3).reverse().map(r => esc(co(r[0])[0]) + ' ' + pct(r[4], 1)).join('、') + '</p>' : '');
     }
-    box.innerHTML = btCalendar(v) + '<div class="chart" id="bt-chart" style="height:220px"></div>' + sum +
-      '<div class="cyc-grid"><div>' + list + '</div><div class="cyc-det">' + det + '</div></div>';
-    const d = B.d.slice(k0), off = k => k - k0;
-    mk('bt-chart', {
-      grid: { left: 48, right: 40, top: 34, bottom: 24 }, legend: legend({ data: [B.idxName, '情绪分（5 日平滑）'] }), tooltip: axisTip(),
-      xAxis: catAxis(d, { boundaryGap: false, axisLabel: Object.assign({ formatter: x => x.slice(2, 7) }, TXT) }),
-      yAxis: [valAxis({ scale: true, splitNumber: 4 }), valAxis({ min: 0, max: 100, interval: 20, splitLine: { show: false }, position: 'right' })],
+    box.innerHTML = '<div class="block-h">每一轮的表现（点柱子选中）</div><div class="chart" id="bt-ov" style="height:230px"></div>' + sum +
+      '<div class="cyc-grid"><div><div class="block-h">' + (sel ? '第 ' + sel.no + ' 轮走势' : '') + '</div><div class="chart" id="bt-chart" style="height:320px"></div></div><div class="cyc-det">' + det + '</div></div>' + rest;
+    /* 总览：每轮一组柱子（升温期、退潮期的指数涨跌），折线为本轮涨停家次 */
+    const lab = cyc.map(c => '第' + c.no + '轮\n' + B.d[c.ka].slice(2, 7).replace('-', '.'));
+    const op = c => (c === sel ? 1 : 0.4);
+    mk('bt-ov', {
+      grid: { left: 44, right: 44, top: 34, bottom: 40 }, legend: legend({ data: ['升温期指数涨跌', '退潮期指数涨跌', '涨停家次'] }),
+      tooltip: axisTip({ axisPointer: { type: 'shadow' }, formatter: ps => { const c = cyc[ps[0].dataIndex]; return '第 ' + c.no + ' 轮 ' + B.d[c.ka] + ' → ' + B.d[c.kp] + ' → ' + (c.ph ? '至今' : B.d[c.kb]) + '<br>升温 ' + c.up + ' 天 ' + pct(c.ixU, 1) + '｜退潮 ' + c.dn + ' 天 ' + pct(c.ixD, 1) + '<br>涨停 ' + c.ztAll + ' 家次 · 最高 ' + c.h + ' 板' + (c.lead[0] ? ' · 龙头 ' + esc(co(c.lead[0].c)[0]) : ''); } }),
+      xAxis: catAxis(lab, { axisLabel: Object.assign({ interval: 0, lineHeight: 15 }, TXT) }),
+      yAxis: [valAxis({ axisLabel: Object.assign({ formatter: v => v + '%' }, TXT) }), valAxis({ position: 'right', splitLine: { show: false }, minInterval: 1 })],
       series: [
-        lineSeries(B.idxName, B.ix.slice(k0), C.blue, { markArea: { silent: true, data: [].concat.apply([], cyc.map(c => [
-          [{ xAxis: d[Math.max(0, off(c.ka))], itemStyle: { color: 'rgba(217,134,0,' + (c === sel ? '.30' : '.10') + ')' } }, { xAxis: d[off(c.kp)] }],
-          [{ xAxis: d[off(c.kp)], itemStyle: { color: 'rgba(107,116,136,' + (c === sel ? '.22' : '.06') + ')' } }, { xAxis: d[off(c.kb)] }]])) } }),
-        lineSeries('情绪分（5 日平滑）', B.e.slice(k0), C.ink3, { yAxisIndex: 1, lineStyle: { width: 1.2, color: '#8a93a6' }, itemStyle: { color: '#8a93a6' },
-          markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', color: C.axis, width: 1 }, data: [{ yAxis: B.lo }, { yAxis: B.hi }] } })
+        { name: '升温期指数涨跌', type: 'bar', barMaxWidth: 22, data: cyc.map(c => ({ value: c.ixU, itemStyle: { color: C.amber, opacity: op(c), borderRadius: 3 } })), itemStyle: { color: C.amber } },
+        { name: '退潮期指数涨跌', type: 'bar', barMaxWidth: 22, data: cyc.map(c => ({ value: c.ixD, itemStyle: { color: '#8a93a6', opacity: op(c), borderRadius: 3 } })), itemStyle: { color: '#8a93a6' } },
+        { name: '涨停家次', type: 'line', yAxisIndex: 1, data: cyc.map(c => c.ztAll), symbol: 'circle', symbolSize: 7, lineStyle: { width: 1.5, color: C.up }, itemStyle: { color: C.up } }
       ]
     });
-    const ch = charts['bt-chart'];
-    if (ch) {
-      ch.getZr().off('click');
-      ch.getZr().on('click', ev => {
+    const ov = charts['bt-ov'];
+    if (ov) {   /* 点这一轮所在的整列都算选中，不必点准柱子 */
+      ov.getZr().off('click');
+      ov.getZr().on('click', ev => {
         const pt = [ev.offsetX, ev.offsetY];
-        if (!ch.containPixel('grid', pt)) return;
-        const c = cycAt(btView().cyc, k0 + Math.round(ch.convertFromPixel({ seriesIndex: 0 }, pt)[0]));
-        if (c) { state.btCyc = c.ka; state.btStMore = false; drawBt(); }
+        if (!ov.containPixel('grid', pt)) return;
+        const c = cyc[Math.round(ov.convertFromPixel({ seriesIndex: 0 }, pt)[0])];
+        if (c) selCyc(c.ka);
       });
     }
+    if (!sel) return;
+    /* 选中一轮：前后各留 10 个交易日；上面是指数和情绪分，下面是每天的涨停家数 */
+    const a = Math.max(0, sel.ka - 10), b = Math.min(n - 1, sel.kb + 10), d = B.d.slice(a, b + 1).map(x => x.slice(5));
+    const at = k => B.d[k].slice(5);
+    mk('bt-chart', {
+      legend: legend({ data: [B.idxName, '情绪分', '情绪分（5 日平滑）', '涨停家数'] }), tooltip: axisTip(), axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      grid: [{ left: 48, right: 40, top: 34, height: '52%' }, { left: 48, right: 40, top: '72%', bottom: 24 }],
+      xAxis: [catAxis(d, { gridIndex: 0, boundaryGap: false, axisLabel: { show: false } }), catAxis(d, { gridIndex: 1, boundaryGap: true, axisLabel: Object.assign({ interval: Math.max(0, Math.floor(d.length / 8)) }, TXT) })],
+      yAxis: [valAxis({ gridIndex: 0, scale: true, splitNumber: 3 }), valAxis({ gridIndex: 0, min: 0, max: 100, interval: 50, position: 'right', splitLine: { show: false } }),
+        valAxis({ gridIndex: 1, minInterval: 1, splitNumber: 2 })],
+      series: [
+        lineSeries(B.idxName, B.ix.slice(a, b + 1), C.blue, { markArea: { silent: true, data: [
+          [{ xAxis: at(sel.ka), itemStyle: { color: 'rgba(217,134,0,.14)' } }, { xAxis: at(sel.kp) }],
+          [{ xAxis: at(sel.kp), itemStyle: { color: 'rgba(107,116,136,.10)' } }, { xAxis: at(sel.kb) }]] },
+          markLine: { silent: true, symbol: 'none', lineStyle: { color: C.amber, type: 'solid', width: 1 }, label: { formatter: '高点', color: C.amber, fontSize: 11 }, data: [{ xAxis: at(sel.kp) }] } }),
+        lineSeries('情绪分', B.s.slice(a, b + 1), '#c3c8d3', { yAxisIndex: 1, lineStyle: { width: 1, color: '#c3c8d3' }, itemStyle: { color: '#c3c8d3' } }),
+        lineSeries('情绪分（5 日平滑）', B.e.slice(a, b + 1), C.ink2, { yAxisIndex: 1, lineStyle: { width: 1.5, color: C.ink2 }, itemStyle: { color: C.ink2 },
+          markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', color: C.axis, width: 1 }, data: [{ yAxis: B.lo }, { yAxis: B.hi }] } }),
+        barSeries('涨停家数', B.zt.slice(a, b + 1), C.up, { xAxisIndex: 1, yAxisIndex: 2, barMaxWidth: 10 })
+      ]
+    });
   }
-  on.btRange = () => { state.btStMore = false; drawBt(); };
-  on.btHeat = drawBt;
+  on.btRange = () => { state.btCyc = null; state.btStMore = false; drawBt(); };
   function renderOverview(el) {
     const themes = ['世界模型', '物理AI', '机器人'], markets = ['全球', '美股', '港股', 'A股'];
     const board = '<div class="bd-scroll" id="board"><div class="board"><div class="bd-h"></div>' + markets.map(m => '<div class="bd-h">' + m + '</div>').join('') +
@@ -550,12 +532,12 @@
         tools: '<div class="tools idx-tools">' + seg('idxRange', RANGES, state.idxRange, '区间') + '<span id="idx-custom"></span></div>', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
         src: '中证指数公司（官方主题指数成分）、券商研报（点名公司）、新浪财经（行情）、iFinD（市值与估值）、东方财富（主营构成）',
         method: '编制规则：' + L.rule + '。全球指数为已编制的分市场指数（至少两个）按日收益等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
-      (L.moodbt && L.moodbt.ok ? card({ title: '情绪周期', sub: L.moodbt.d[0] + ' 至 ' + L.moodbt.d[L.moodbt.d.length - 1] + '；点日历格子、走势图或左侧卡片选中一轮',
-        tools: '<div class="tools">' + seg('btHeat', ['情绪分', '涨停家数'], state.btHeat, '日历着色') + seg('btRange', ['近1年', '全部'], state.btRange, '时间范围') + '</div>',
+      (L.moodbt && L.moodbt.ok ? card({ title: '情绪周期', sub: '一轮 = 情绪从低点升温到高点、再退潮到下一个低点；' + L.moodbt.d[0] + ' 至 ' + L.moodbt.d[L.moodbt.d.length - 1],
+        tools: '<div class="tools">' + seg('btRange', ['近1年', '全部'], state.btRange, '时间范围') + '</div>',
         body: '<div id="bt"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）',
         method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。周期切分：情绪分做 ' + L.moodbt.ema + ' 日指数平滑，平滑值升破 ' + L.moodbt.hi + ' 进入升温，此前的最低点为本轮起点；升温中的最高点为本轮高点；平滑值跌破 ' + L.moodbt.lo + ' 后开始寻找下一个低点，下一轮起点即本轮终点。最后一轮在下一次升温出现前，低点尚未确认，标“退潮中”或“升温中”。' +
           '涨停峰值为本轮单日涨停家数最多的一天；龙头为本轮连板最高的股票（并列最多列 3 只），“之后 5 日”从它达到最高板那天收盘起算。主线为本轮各产业链环节的涨停家次。核心票按本轮涨停次数、最高连板、升温期涨幅排序，涨停股不足 10 只时用升温期涨幅补足；升温期从低点收盘算到高点收盘，退潮期从高点收盘算到终点收盘。指数为 A股物理AI指数。' +
-          '局限：情绪分是相对近 ' + L.moodbt.win + ' 个交易日的分位，不同年份的同一分数热度不完全可比（日历可切换为涨停家数这一绝对口径）；候选池用的是现在的名单，回看历史时漏掉了当时热门、后来不在名单里的公司（前视偏差）；涨停按日线涨跌幅推算。' }) : '') +
+          '局限：情绪分是相对近 ' + L.moodbt.win + ' 个交易日的分位，不同年份的同一分数热度不完全可比；候选池用的是现在的名单，回看历史时漏掉了当时热门、后来不在名单里的公司（前视偏差）；涨停按日线涨跌幅推算。' }) : '') +
       '</div>';
     if (L.tape && L.tape.ok) drawMood();
     drawIdxCustom(); drawIndex(); drawBt(); drawWatch(); drawNews(); drawCal(); if ($('#res')) drawRes(); drawCn(); drawHn(); drawRtBar();
@@ -1704,10 +1686,6 @@
   });
   document.addEventListener('click', e => {
     const t = e.target;
-    const btc = t.closest('[data-cyc]');
-    if (btc) { state.btCyc = +btc.dataset.cyc; state.btStMore = false; drawBt(); return; }
-    const btk = t.closest('[data-btk]');
-    if (btk) { const c = cycAt(btView().cyc, +btk.dataset.btk); if (c) { state.btCyc = c.ka; state.btStMore = false; drawBt(); } return; }
     const mdb = t.closest('[data-mday]');
     if (mdb) { const ds = moodDays(), i = ds.indexOf(moodView().asOf) + +mdb.dataset.mday; if (ds[i]) setMoodDay(ds[i]); return; }
     const sb = t.closest('.seg-b');
