@@ -30,7 +30,7 @@
   const savedSel = (store.get('pai.sel2', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
-    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btRange: '近3月', btMode: '按天', btCyc: null, btStMore: false, btTblMore: false,
+    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btStMore: false, btTblMore: false,
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
@@ -411,9 +411,10 @@
      数据见 build.py mood_backtest / mood_phases：每天的情绪分和阶段（冰点、修复、发酵、高潮、分歧、退潮），
      “第几轮”按 5 日平滑后升破 60、跌破 40 切分（低点 → 高点 → 下一个低点） */
   const PH_C = { 冰点: '#2a62b8', 修复: '#5fa596', 发酵: '#f0b25a', 高潮: '#c5302b', 分歧: '#a77bc9', 退潮: '#8a93a6' };
-  const BT_N = { 近3月: 60, 近半年: 120, 近1年: 250, 全部: 1e9 };
+  const BT_WIN = 60;   /* 主图固定显示的交易日数（窄屏 30） */
+  const btWinN = () => (innerWidth < 600 ? BT_WIN >> 1 : BT_WIN);
   function btView() {
-    const B = L.moodbt, n = B.d.length, k0 = Math.max(0, n - BT_N[state.btRange]);
+    const B = L.moodbt, n = B.d.length, k0 = 0;
     const all = B.cyc.map((c, i) => Object.assign({ no: i + 1 }, c));
     const cyc = all.filter(c => c.kb >= k0);
     const sel = all.find(c => c.ka === state.btCyc) || cyc[cyc.length - 1] || null;
@@ -436,10 +437,11 @@
     const cmpRow = '<div class="bt-cmp">' + cmp.map(([l, k], i) => '<div class="' + (i ? '' : 'is-now') + '"><div class="stat-l">' + (l || B.d[k] + ' 收盘') + (l ? ' <span class="muted">' + md(B.d[k]) + '</span>' : '') + '</div>' +
       '<div class="bt-cmp-v"><b style="color:' + (MOOD_C[btLabel(B.s[k])] || C.ink) + '">' + (B.s[k] == null ? '—' : B.s[k]) + '</b>' + phChip(btPh(k)) + '</div></div>').join('') + '</div>';
     /* 2. 主图 or 各轮对比 */
-    const chart = state.btMode === '各轮对比' ? '<div class="chart" id="bt-ov" style="height:250px"></div>' : '<div class="chart" id="bt-chart" style="height:280px"></div>' +
-      '<div class="bt-key">' + Object.keys(PH_C).map(p => '<span><i style="background:' + PH_C[p] + '"></i>' + p + '</span>').join('') + '<span class="muted">折线为每天的情绪分，背景颜色为当天所处阶段；点图中任意一天查看所在的一轮</span></div>';
+    const chart = state.btMode === '各轮对比' ? '<div class="chart" id="bt-ov" style="height:250px"></div>' : '<div class="chart" id="bt-chart" style="height:320px"></div>' +
+      '<div class="bt-key">' + Object.keys(PH_C).map(p => '<span><i style="background:' + PH_C[p] + '"></i>' + p + '</span>').join('') +
+      '<span><i class="k-dot" style="background:#22b55e"></i>波谷（一轮的起点）</span><span><i class="k-dot" style="background:#ef4444"></i>波峰</span><span class="muted">曲线颜色为当天阶段；左右拖动图表查看其他时间，点任意一天选中所在的一轮</span></div>';
     /* 3. 选中一轮 */
-    let det = '<p class="note">所选时间范围内没有情绪周期。</p>', stT = '';
+    let det = '<p class="note">暂无情绪周期。</p>', stT = '';
     if (sel) {
       const c = sel, stat = (l, x) => '<div><div class="stat-l">' + l + '</div><div class="stat-v">' + x + '</div></div>';
       const lays = Object.keys(c.lay).sort((a, b) => c.lay[b] - c.lay[a]).map(k => ({ n: k, v: c.lay[k] }));
@@ -481,23 +483,42 @@
       (ks.length > 15 ? '<div class="more-row"><button type="button" class="btn-more" data-more="btTblMore">' + (state.btTblMore ? '收起' : '显示全部 ' + ks.length + ' 天') + '</button></div>' : '');
     box.innerHTML = cmpRow + chart + '<div class="cyc-grid"><div class="cyc-det">' + det + '</div><div class="cyc-det">' + stT + '</div></div>' + tbl;
     if (state.btMode === '各轮对比') { drawBtOv(B, cyc, sel, co); return; }
-    /* 主图：每天的情绪分（折线），背景按阶段着色；连续 3 天以上的阶段标出名称 */
-    const d = B.d, tint = (hex, a) => 'rgba(' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',') + ',' + a + ')';
-    const runs = [];
-    for (let k = 0; k < n; k++) { const p = btPh(k); if (!p) continue; const r = runs[runs.length - 1]; if (r && r.p === p && r.b === k - 1) r.b = k; else runs.push({ p, a: k, b: k }); }
+    /* 主图：每天的情绪分（平滑曲线，线色 = 当天阶段）；每轮的波谷（绿点，本轮起点）和波峰（红点，本轮情绪最高的一天，标“第 N 轮”）；
+       中位线 50、波峰均线、波谷均线。固定显示 BT_WIN 个交易日，左右拖动查看其他时间 */
+    const d = B.d, pieces = [];
+    for (let k = 0; k < n; k++) { const p = btPh(k), r = pieces[pieces.length - 1]; if (r && r.p === p) r.lte = k; else pieces.push({ p, gte: k, lte: k, color: PH_C[p] || C.ink3 }); }
+    /* 波峰 = 本轮内原始情绪分最高的一天；波谷 = 本轮起点前后 5 天内最低的一天（轮次按 EMA 划分，点落在原始曲线的拐点上） */
+    const ext = (a, b, sg) => { let m = -1; for (let k = Math.max(0, a); k <= Math.min(n - 1, b); k++) if (B.s[k] != null && (m < 0 || sg * (B.s[k] - B.s[m]) > 0)) m = k; return m < 0 ? a : m; };
+    const pk = all.map(c => ext(c.ka, c.kb, 1));
+    const tr = all.map((c, i) => ext(Math.max(c.ka - 5, i ? pk[i - 1] + 1 : 0), Math.min(c.ka + 5, pk[i]), -1));
+    const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const pkAvg = Math.round(mean(pk.map(k => B.s[k]))), trAvg = Math.round(mean(tr.map(k => B.s[k])));
+    const WN = btWinN(), win = state.btWin && state.btWin[1] <= n - 1 && state.btWin[1] - state.btWin[0] === WN - 1 ? state.btWin : [Math.max(0, n - WN), n - 1];
+    const hl = c => c === sel;
     mk('bt-chart', {
-      tooltip: axisTip({ formatter: ps => { const k = ps[0].dataIndex; return '<b>' + d[k] + '</b>　' + (btPh(k) || '') + '<br>情绪分 ' + (B.s[k] == null ? '—' : B.s[k]) +
+      tooltip: axisTip({ formatter: ps => { const k = ps[0].dataIndex, c = btCycOf(all, k); return '<b>' + d[k] + '</b>　' + (btPh(k) || '') + (c ? '　第 ' + c.no + ' 轮' : '') + '<br>情绪分 ' + (B.s[k] == null ? '—' : B.s[k]) +
         '<br>涨停 ' + B.zt[k] + ' · 跌停 ' + B.dt[k] + ' · 最高 ' + B.h[k] + ' 板' + (B.top[k] ? '（' + esc(B.top[k]) + '）' : ''); } }),
-      grid: { left: 40, right: 16, top: 16, bottom: 28 },
-      xAxis: catAxis(d, { boundaryGap: false, axisLabel: Object.assign({ formatter: x => x.slice(5) }, TXT) }),
+      grid: { left: 40, right: 86, top: 28, bottom: 44 },
+      xAxis: catAxis(d, { boundaryGap: false, axisLabel: Object.assign({ formatter: x => +x.slice(5, 7) + '/' + +x.slice(8) }, TXT) }),
       yAxis: valAxis({ min: 0, max: 100, interval: 20 }),
-      dataZoom: [{ type: 'inside', startValue: d[k0], endValue: d[n - 1] }],
-      series: [lineSeries('情绪分', B.s, C.ink, { lineStyle: { width: 1.6, color: C.ink }, showSymbol: true, symbolSize: 4,
-        markArea: { silent: true, label: { position: 'insideTop', color: C.ink2, fontSize: 11 },
-          data: runs.map(r => [{ xAxis: d[r.a], name: r.b - r.a >= 2 ? r.p : '', itemStyle: { color: tint(PH_C[r.p], 0.22) } }, { xAxis: d[Math.min(n - 1, r.b + 1)] }]) } })]
+      visualMap: { show: false, dimension: 0, seriesIndex: 0, pieces: pieces.map((r, i) => i < pieces.length - 1 ? { gte: r.gte - (i ? 0.5 : 1), lt: r.lte + 0.5, color: r.color } : { gte: r.gte - 0.5, lte: n, color: r.color }) },
+      dataZoom: [{ type: 'inside', startValue: win[0], endValue: win[1], zoomLock: true, moveOnMouseWheel: true },
+        { type: 'slider', startValue: win[0], endValue: win[1], zoomLock: true, brushSelect: false, height: 14, bottom: 6, showDetail: false, borderColor: 'transparent', fillerColor: 'rgba(42,98,184,.15)', handleSize: 0 }],
+      series: [{ name: '情绪分', type: 'line', data: B.s, smooth: 0.35, smoothMonotone: 'x', showSymbol: false, lineStyle: { width: 2.4 },
+        markPoint: { data: [].concat.apply([], all.map((c, i) => [
+          { coord: [tr[i], B.s[tr[i]]], symbol: 'circle', symbolSize: hl(c) ? 13 : 10, itemStyle: { color: '#22b55e', borderColor: '#fff', borderWidth: 1.5 }, label: { show: false } },
+          { coord: [pk[i], B.s[pk[i]]], symbol: 'circle', symbolSize: hl(c) ? 13 : 10, itemStyle: { color: '#ef4444', borderColor: '#fff', borderWidth: 1.5 },
+            label: { show: true, position: 'top', formatter: '第' + c.no + '轮', color: hl(c) ? C.ink : C.ink2, fontSize: 12, fontWeight: hl(c) ? 600 : 400 } }])) },
+        markArea: sel ? { silent: true, itemStyle: { color: 'rgba(42,98,184,.07)' }, data: [[{ xAxis: sel.ka }, { xAxis: sel.kb }]] } : undefined,
+        markLine: { silent: true, symbol: 'none', data: [
+          { yAxis: 50, lineStyle: { type: 'dotted', color: '#6b7488', width: 1.5 }, label: { formatter: '中位线', color: C.ink3, fontSize: 11 } },
+          { yAxis: pkAvg, lineStyle: { type: 'dashed', color: '#ef4444', width: 1 }, label: { formatter: '波峰均线 ' + pkAvg, color: '#ef4444', fontSize: 11 } },
+          { yAxis: trAvg, lineStyle: { type: 'dashed', color: '#22b55e', width: 1 }, label: { formatter: '波谷均线 ' + trAvg, color: '#16a34a', fontSize: 11 } }] } }]
     });
     const ch = charts['bt-chart'];
     if (ch) {
+      ch.off('datazoom');
+      ch.on('datazoom', () => { const z = ch.getOption().dataZoom[0]; state.btWin = [z.startValue, z.endValue]; });
       ch.getZr().off('click');
       ch.getZr().on('click', ev => {
         const pt = [ev.offsetX, ev.offsetY];
@@ -533,7 +554,6 @@
       });
     }
   }
-  on.btRange = () => { state.btTblMore = false; drawBt(); };
   on.btMode = drawBt;
   function renderOverview(el) {
     const themes = ['世界模型', '物理AI', '机器人'], markets = ['全球', '美股', '港股', 'A股'];
@@ -568,9 +588,9 @@
         src: '中证指数公司（官方主题指数成分）、券商研报（点名公司）、新浪财经（行情）、iFinD（市值与估值）、东方财富（主营构成）',
         method: '编制规则：' + L.rule + '。全球指数为已编制的分市场指数（至少两个）按日收益等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
       (L.moodbt && L.moodbt.ok ? card({ title: '情绪周期', sub: '每天的情绪分和阶段；一轮 = 从低点升温到高点、再退潮到下一个低点',
-        tools: '<div class="tools">' + seg('btMode', ['按天', '各轮对比'], state.btMode, '视图') + seg('btRange', Object.keys(BT_N), state.btRange, '时间范围') + '</div>',
+        tools: '<div class="tools">' + seg('btMode', ['按天', '各轮对比'], state.btMode, '视图') + '</div>',
         body: '<div id="bt"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）',
-        method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。周期切分：情绪分做 ' + L.moodbt.ema + ' 日指数平滑，平滑值升破 ' + L.moodbt.hi + ' 进入升温，此前的最低点为本轮起点；升温中的最高点为本轮高点；平滑值跌破 ' + L.moodbt.lo + ' 后开始寻找下一个低点，下一轮起点即本轮终点。最后一轮在下一次升温出现前，低点尚未确认，标“退潮中”或“升温中”。每天的阶段：平滑值从最近高点回落超过 8 分记为转弱、从最近低点回升超过 8 分记为转强；平滑值 ≤35 记冰点；转强时 35–50 为修复、50–62 为发酵、≥62 为高潮；转弱时 ≥50 为分歧、35–50 为退潮（档位越线 2 分才切换，避免来回跳）。阶段规则参考短线复盘的常见划分，是经验口径。' +
+        method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。周期切分：情绪分做 ' + L.moodbt.ema + ' 日指数平滑，平滑值升破 ' + L.moodbt.hi + ' 进入升温，此前的最低点为本轮起点；升温中的最高点为本轮高点；平滑值跌破 ' + L.moodbt.lo + ' 后开始寻找下一个低点，下一轮起点即本轮终点。最后一轮在下一次升温出现前，低点尚未确认，标“退潮中”或“升温中”。每天的阶段：平滑值从最近高点回落超过 8 分记为转弱、从最近低点回升超过 8 分记为转强；平滑值 ≤35 记冰点；转强时 35–50 为修复、50–62 为发酵、≥62 为高潮；转弱时 ≥50 为分歧、35–50 为退潮（档位越线 2 分才切换，避免来回跳）。阶段规则参考短线复盘的常见划分，是经验口径。图中红点为每轮原始情绪分最高的一天，绿点为本轮起点前后 5 天内最低的一天；波峰均线、波谷均线为全部轮次红点、绿点的平均值。' +
           '涨停峰值为本轮单日涨停家数最多的一天；龙头为本轮连板最高的股票（并列最多列 3 只），“之后 5 日”从它达到最高板那天收盘起算。主线为本轮各产业链环节的涨停家次。核心票按本轮涨停次数、最高连板、升温期涨幅排序，涨停股不足 10 只时用升温期涨幅补足；升温期从低点收盘算到高点收盘，退潮期从高点收盘算到终点收盘。指数为 A股物理AI指数。' +
           '局限：情绪分是相对近 ' + L.moodbt.win + ' 个交易日的分位，不同年份的同一分数热度不完全可比；候选池用的是现在的名单，回看历史时漏掉了当时热门、后来不在名单里的公司（前视偏差）；涨停按日线涨跌幅推算。' }) : '') +
       '</div>';
@@ -1722,7 +1742,13 @@
   document.addEventListener('click', e => {
     const t = e.target;
     const btk = t.closest('[data-btk]');
-    if (btk) { const v = btView(), c = btCycOf(v.all, +btk.dataset.btk); if (c) selCyc(c.ka); return; }
+    if (btk) {
+      const v = btView(), k = +btk.dataset.btk, c = btCycOf(v.all, k), WN = btWinN(), w = state.btWin || [Math.max(0, v.n - WN), v.n - 1];
+      if (k < w[0] || k > w[1]) { const a0 = Math.max(0, Math.min(v.n - WN, k - (WN >> 1))); state.btWin = [a0, Math.min(v.n - 1, a0 + WN - 1)]; }
+      if (c) selCyc(c.ka); else drawBt();
+      document.getElementById('bt-chart')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     const mdb = t.closest('[data-mday]');
     if (mdb) { const ds = moodDays(), i = ds.indexOf(moodView().asOf) + +mdb.dataset.mday; if (ds[i]) setMoodDay(ds[i]); return; }
     const sb = t.closest('.seg-b');
