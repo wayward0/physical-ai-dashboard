@@ -32,7 +32,7 @@
   const poolKey = p => p.m + ':' + p.c;
   const savedSel = (store.get('pai.sel3', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
-    newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
+    newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部', calGrade: '全部', calMore: false,
     moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btDay: null, btStMore: false,
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
@@ -621,8 +621,10 @@
         method: '检索：财联社电报、三家全球快讯和 36氪按中文关键词筛选，东方财富个股新闻取核心成分和研报点名的 A 股、再按关键词筛选，海外官方博客和 IEEE Spectrum 按英文关键词筛选；去重后保留近 7 天，最多 60 条。归类：' +
           (L.llm && L.llm.ok ? '类别、是否可能构成催化和中文翻译由 ' + L.llm.model + ' 判断。' : '大模型接口未生效，类别按关键词规则判定：含融资、收购、上市等为“资本”，含涨停、股价、板块等为“市场”，含发布、开源、量产、订单等为“产品”，其余为“动态”；海外新闻暂无翻译。') +
           '每条新闻的入选理由（命中的关键词、关联标的）和原文链接见下方“新闻入选记录”。' }) +
-      card({ span: 4, title: '催化日历', sub: '每条日程附历史同类事件的表现', tools: seg('calRegion', ['全部', '国内', '国外'], state.calRegion, '地区'),
-        body: '<ul class="cal" id="cal"></ul>', demo: 'manual', src: '日程为人工维护，日期待核对；历史表现来自事件回溯' }) +
+      card({ span: 4, title: '催化日历', sub: '接下来的大会、发布和财报，附往届表现和相关标的',
+        tools: '<div class="tools">' + seg('calRegion', ['全部', '国内', '海外'], state.calRegion, '地区') + seg('calGrade', ['全部', 'S/A'], state.calGrade, '级别') + '</div>',
+        body: '<div id="cal" class="cc"></div>', demo: 'manual', src: '日程人工维护，“预计”为按往年惯例推算；往届和实际表现来自事件回溯',
+        method: '倒计时按北京时间计算。往届表现：先找事件库里同名的往届事件（如 GTC 2025、GTC 2026），没有再找同一发起方的同类事件，列 A 股物理AI指数成分的次日平均超额；都没有时退回同类事件的整体统计。除人工维护的日程外，每日任务还会从新闻标题里用大模型抽取预告的未来日程（标“新闻自动识别，待核实”），并从 iFinD 取指数成分的年报预约披露日期；日程过去后若事件库里没有，自动转为待确认事件。相关标的：人工指定的优先；否则取往届事件（不足 2 次时用同一发起方的事件，含未通过筛选的）里次日平均超额最高的 3 只 A 股成分，至少 2 次事件才计。日期过去 14 天内放在“刚发生”，对照事件库里前后 3 天内的同一事件的实际反应。' }) +
       (L.research && L.research.ok ? card({ title: '研报与公告', sub: '近 90 天；研报为主题研报，公告与调研为 A 股公司公告和调研纪要里提到主题的段落',
         tools: '<div class="tools">' + seg('resDays', ['90天', '30天', '7天'], state.resDays, '时间') + seg('resTab', ['研报', '公告与调研'], state.resTab, '类型') + '</div>', body: '<ul class="news res" id="res"></ul><div class="more-row"><button type="button" class="btn-more" data-more="resMore"></button></div>',
         demo: 'live', src: '同花顺问财（研报、上市公司公告检索）', method: L.research.rule }) : '') +
@@ -797,13 +799,71 @@
     b.textContent = state.resMore ? '收起' : '显示全部 ' + list.length + ' 条';
   }
   on.resTab = on.resDays = () => { state.resMore = false; drawRes(); };
+  /* ───── 催化日历：刚发生 / 近 30 天 / 更远；每条带倒计时、往届表现、相关标的 ───── */
+  const bjToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+  const calNoCo = co => !co || co === '行业' || co === '其他' || co === '政府';
+  /* 往届：同名事件（key 正则）优先，否则同一发起方的同类事件；只取日程日期 7 天以前的 */
+  function calPast(c) {
+    const re = c.key ? new RegExp(c.key, 'i') : null;
+    const by = x => (re ? re.test(x.e.name) : !calNoCo(c.co) && x.e.co === c.co && x.e.type === c.type);
+    return EVS().filter(x => dayDiff(c.when, x.e.d) > 7 && by(x));
+  }
+  /* 实际：日程前后 3 天内、同名或同一发起方的事件 */
+  function calActual(c) {
+    const re = c.key ? new RegExp(c.key, 'i') : null;
+    return EVS().filter(x => Math.abs(dayDiff(x.e.d, c.when)) <= 3 && ((re && re.test(x.e.name)) || (!calNoCo(c.co) && x.e.co === c.co))).pop() || null;
+  }
+  const a1Of = x => (x.e.agg && x.e.agg['A股'] && x.e.agg['A股'].n ? x.e.agg['A股'].d1 : null);
+  const pctB = v => '<b class="' + dir(v) + '">' + pct(v) + '</b>';
+  function calHint(c) {
+    const xs = calPast(c).filter(x => a1Of(x) != null);
+    if (xs.length) return '往届（A 股物理AI成分次日超额）：' + xs.slice(-3).map(x => esc(x.e.name.replace(/：.*$/, '')) + ' ' + pctB(a1Of(x))).join('；') +
+      (xs.length >= 3 ? '；' + xs.length + ' 次平均 ' + pctB(Math.round(mean(xs.map(a1Of)) * 10) / 10 || 0) : '');
+    return hint(c.type, c.region);
+  }
+  /* 相关标的：人工指定优先；否则取往届或同一发起方事件里次日平均超额最高的 A 股成分 */
+  function calStocks(c) {
+    if (c.stocks && c.stocks.length) return c.stocks.map(n => ({ i: L.pool.findIndex(p => p.n === n), v: null })).filter(x => x.i > -1);
+    const re = c.key ? new RegExp(c.key, 'i') : null;
+    const prev = EVS().filter(x => x.e.d < c.when), byKey = re ? prev.filter(x => re.test(x.e.name)) : [];
+    const xs = byKey.length >= 2 ? byKey : prev.filter(x => (re && re.test(x.e.name)) || (!calNoCo(c.co) && x.e.co === c.co));
+    if (xs.length < 2) return [];
+    return L.pool.map((p, i) => i).filter(i => L.pool[i].m === 'A股' && L.pool[i].themes.indexOf('物理AI') > -1)
+      .map(i => { const vs = xs.map(x => { const z = x.cell(i); return z ? z.d1 : null; }).filter(v => v != null); return { i, v: vs.length >= 2 ? mean(vs) : null }; })
+      .filter(x => x.v != null).sort((a, b) => b.v - a.v).slice(0, 3);
+  }
+  function calItem(c, today) {
+    const dd = dayDiff(c.when, today);
+    const when = dd === 0 ? '今天' : dd > 0 ? (c.sure ? '还有 ' : '约 ') + dd + ' 天' : -dd + ' 天前';
+    let body = '';
+    if (dd < 0) {
+      const x = calActual(c), v = x ? a1Of(x) : null;
+      body = x ? '<p class="cc-h cc-act">实际：A 股物理AI成分次日 ' + (v == null ? '—' : pctB(v)) + (x.e.agg['A股'].d5 != null ? '，5 日 ' + pctB(x.e.agg['A股'].d5) : '') +
+        (x.pass ? '' : '<span class="muted">（未通过事件筛选）</span>') + ' <button type="button" class="btn-deep" data-gomx="' + esc(x.e.co) + '|' + x.id + '">在矩阵中查看</button></p>'
+        : '<p class="cc-h muted">事件库尚未收录这次事件的反应。</p>';
+    } else {
+      const h = calHint(c), st = calStocks(c);
+      body = (h ? '<p class="cc-h">' + h + '</p>' : '') +
+        (st.length ? '<div class="cc-st"><span class="muted">相关标的</span>' + st.map(x => '<button type="button" class="chip" data-calpick="' + x.i + '|' + esc(c.co) + '" title="' +
+          (x.v == null ? '人工指定' : '历史同类事件次日平均超额 ' + pct(x.v)) + '；点击加入事件矩阵">' + esc(L.pool[x.i].n) + (x.v == null ? '' : ' <span class="' + dir(x.v) + '">' + sign(x.v) + '</span>') + '</button>').join('') + '</div>' : '');
+    }
+    return '<li class="cc-i' + (dd < 0 ? ' is-past' : '') + '"><div class="cc-d"><b>' + esc(c.label) + '</b><small class="' + (dd >= 0 && dd <= 7 ? 'is-soon' : '') + '">' + when + '</small></div>' +
+      '<div class="cc-b"><div class="cc-t">' + gradeTag(c.grade) + '<span class="tag">' + esc(c.type) + '</span>' + esc(c.title) + '</div>' +
+      '<div class="cc-m">' + esc(c.region) + ' · ' + (c.auto ? '<span class="cc-est">新闻自动识别，待核实</span>' : c.sure ? '日期已公布' : '<span class="cc-est">预计</span>') + (c.src ? ' · ' + (/^https?:/.test(c.src) ? '<a href="' + esc(c.src) + '" target="_blank" rel="noopener">出处</a>' : esc(c.src)) : '') + '</div>' + body + '</div></li>';
+  }
   function drawCal() {
-    const list = L.calendar.filter(c => state.calRegion === '全部' || c.region === state.calRegion);
-    $('#cal').innerHTML = list.map(c => {
-      const h = hint(c.type, c.region);
-      return '<li><div class="cal-d">' + esc(c.label) + '<small>' + esc(c.region) + '</small></div><div class="cal-t">' + gradeTag(c.grade) + '<span class="tag">' + esc(c.type) + '</span>' + esc(c.title) +
-        (h ? '<p class="cal-h">' + h + '</p>' : '') + '</div></li>';
-    }).join('') || '<li class="empty">暂无日程。</li>';
+    const today = bjToday();
+    const list = L.calendar.filter(c => (state.calRegion === '全部' || c.region === state.calRegion) && (state.calGrade === '全部' || c.grade === 'S' || c.grade === 'A'));
+    const past = list.filter(c => dayDiff(c.when, today) < 0 && dayDiff(c.when, today) >= -14).reverse();
+    const soon = list.filter(c => dayDiff(c.when, today) >= 0 && dayDiff(c.when, today) <= 30);
+    const later = list.filter(c => dayDiff(c.when, today) > 30);
+    const sec = (t, xs, extra) => (xs.length ? '<div class="cc-sec">' + t + (extra || '') + '</div><ul class="cc-l">' + xs.map(c => calItem(c, today)).join('') + '</ul>' : '');
+    $('#cal').innerHTML = (past.length + soon.length + later.length === 0 ? '<p class="note">暂无日程。</p>' : '') +
+      sec('近 30 天', soon) + (soon.length ? '' : '<div class="cc-sec">近 30 天</div><p class="note">近 30 天没有已知日程。</p>') +
+      (later.length ? '<div class="cc-sec">更远 <span class="muted">' + later.length + ' 条</span><button type="button" class="btn-more cc-more" data-more="calMore">' + (state.calMore ? '收起' : '展开') + '</button></div>' +
+        (state.calMore ? '<ul class="cc-l">' + later.map(c => calItem(c, today)).join('') + '</ul>' : '<p class="cc-peek">' + later.slice(0, 4).map(c => esc(c.label) + ' ' + esc(c.title.replace(/[（(：].*$/, ''))).join('　·　') + (later.length > 4 ? '　…' : '') + '</p>') : '') +
+      sec('刚发生', past, ' <span class="muted">近 14 天</span>');
   }
   function drawCn() {
     const nA = L.pool.filter(p => p.m === 'A股').length;
@@ -834,7 +894,7 @@
     } else { $('#hn-chart').outerHTML = '<p class="note">本次更新没有取到周度帖子数。</p>'; }
   }
   on.newsRegion = on.newsTag = on.newsDays = () => { state.newsMore = false; drawNews(); };
-  on.calRegion = drawCal;
+  on.calRegion = on.calGrade = drawCal;
 
   /* ───────────── 1 技术演进 ───────────── */
   function renderTech(el) {
@@ -1806,6 +1866,10 @@
   });
   document.addEventListener('click', e => {
     const t = e.target;
+    const gmx = t.closest('[data-gomx]');
+    if (gmx) { const [co, id] = gmx.dataset.gomx.split('|'); goMarket(co, id); return; }
+    const cpk = t.closest('[data-calpick]');
+    if (cpk) { const [i, co] = cpk.dataset.calpick.split('|'); if (state.sel.indexOf(+i) < 0) setSel(state.sel.concat(+i)); goMarket(co, null); return; }
     const bday = t.closest('[data-btday]');
     if (bday) {
       state.btDay = +bday.dataset.btday;
@@ -1888,7 +1952,7 @@
     if (more) {
       const k = more.dataset.more;
       state[k] = !state[k];
-      ({ newsMore: drawNews, resMore: drawRes, idxMore: drawIndex, idxWatch: drawIndex, btStMore: drawBt, valMore: drawVal, purMore: drawPurTbl, finMore: drawFin, poolMore: drawStocks }[k])();
+      ({ calMore: drawCal, newsMore: drawNews, resMore: drawRes, idxMore: drawIndex, idxWatch: drawIndex, btStMore: drawBt, valMore: drawVal, purMore: drawPurTbl, finMore: drawFin, poolMore: drawStocks }[k])();
     }
   });
 

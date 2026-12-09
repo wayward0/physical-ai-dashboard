@@ -16,6 +16,7 @@ import argparse
 import datetime as dt
 import inspect
 import bisect
+import hashlib
 import json
 import os
 import pathlib
@@ -396,6 +397,56 @@ LLM_PROMPT = """下面是一组新闻或帖子标题。请逐条标注，只输�
 
 标题：
 """
+
+
+CAL_HINT = re.compile(r"\d{1,2}月\d{1,2}日|\d{1,2}月[上中下]旬|将于|定档|即将(?:召开|举办|举行|发布|亮相|开幕)|下周|明日|明天|"
+                      r"next week|later this month|upcoming|(?:on|this|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day", re.I)
+CAL_TYPES = ["模型发布", "产品发布", "开源发布", "车端量产或推送", "行业大会", "融资并购", "IPO", "政策", "演示与赛事", "财报"]
+CAL_PROMPT = """下面是一组新闻标题，今天是 {today}。找出其中预告了未来日期将要发生的事件，只要与物理AI、机器人、智能驾驶、AI 大模型或算力相关的
+（发布会、行业大会、新品或模型发布、量产交付、财报、政策会议、上市等）。只输出 JSON：
+{{"items":[{{"id":序号,"date":"YYYY-MM-DD","precise":true或false,"title":"简洁的事件名称","co":"发起方简称","type":"{types}","region":"国内或海外"}}]}}
+规则：没有明确未来日期的标题不要输出；日期早于今天的不要输出；只知道月份或旬的，date 填该段的中间一天、precise 填 false；同一事件只输出一次。
+
+标题：
+"""
+
+
+def llm_calendar(titles: list[str], today: str) -> list[dict]:
+    """从新闻标题里抽取未来日程。按标题缓存（cache/llm_cal.json）；抽到的日程累积在 cache/cal_auto.json，日期过去 14 天后清掉。"""
+    cache_f, keep_f = CACHE / "llm_cal.json", CACHE / "cal_auto.json"
+    store = json.loads(cache_f.read_text(encoding="utf-8")) if cache_f.exists() else {}
+    kept = json.loads(keep_f.read_text(encoding="utf-8")) if keep_f.exists() else {}
+    todo = [t for t in dict.fromkeys(titles) if t not in store and CAL_HINT.search(t)]
+    if LLM_KEY and todo:
+        try:
+            for i in range(0, len(todo), 30):
+                batch = todo[i:i + 30]
+                body = {"model": LLM_MODEL, "temperature": 0, "response_format": {"type": "json_object"}, "enable_thinking": False,
+                        "messages": [{"role": "system", "content": "你是严谨的财经日程整理员，只输出 JSON。"},
+                                     {"role": "user", "content": CAL_PROMPT.format(today=today, types="|".join(CAL_TYPES)) + "\n".join(f"{k + 1}. {t}" for k, t in enumerate(batch))}]}
+                req = urllib.request.Request(LLM_BASE.rstrip("/") + "/chat/completions", data=json.dumps(body).encode("utf-8"),
+                                             headers={"Authorization": "Bearer " + LLM_KEY, "Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    content = json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"]
+                m = re.search(r"\{.*\}", content, re.S)
+                got = {k: [] for k in batch}
+                for it in json.loads(m.group(0) if m else content).get("items", []):
+                    k = int(it.get("id", 0)) - 1
+                    d = str(it.get("date", ""))
+                    if 0 <= k < len(batch) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and it.get("type") in CAL_TYPES:
+                        got[batch[k]].append({"when": d, "precise": bool(it.get("precise")), "title": str(it.get("title", ""))[:60],
+                                              "co": str(it.get("co", "") or "其他")[:20], "type": it["type"], "region": "海外" if it.get("region") == "海外" else "国内"})
+                store.update(got)
+            cache_f.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            ISSUES.append(f"新闻日程抽取未生效（{type(e).__name__}）")
+    for t in titles:
+        for it in store.get(t, []):
+            if it["when"] > today:
+                kept.setdefault(it["co"] + "|" + it["when"], dict(it, news=t, seen=today))
+    kept = {k: v for k, v in kept.items() if (dt.date.fromisoformat(v["when"]) - dt.date.fromisoformat(today)).days >= -14}
+    keep_f.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+    return list(kept.values())
 
 
 def llm_annotate(titles: list[str]) -> dict[str, dict]:
@@ -1531,6 +1582,73 @@ def tech_out(tech: dict, events: list[dict], cal: list[dict]) -> dict:
     return out
 
 
+def _cal_match(it: dict, events: list[dict]) -> bool:
+    """日程是否已在事件库里：前后 3 天内，同名（key 正则）或同一具体发起方。"""
+    d0 = dt.date.fromisoformat(it["when"])
+    re_ = re.compile(it["key"], re.I) if it.get("key") else None
+    for e in events:
+        if abs((dt.date.fromisoformat(e["d"]) - d0).days) <= 3 and ((re_ and re_.search(e["name"])) or
+                                                                   (it.get("co") not in (None, "", "行业", "其他", "政府") and e.get("co") == it.get("co"))):
+            return True
+    return False
+
+
+def merge_calendar(cal: list[dict], news: list[dict], pool: list[dict], events: list[dict], today: str) -> list[dict]:
+    out = [dict(c) for c in cal]
+    # 新闻里预告的日程（大模型抽取），和人工日程重复的不收
+    try:
+        auto = llm_calendar([n["title"] for n in news if n.get("cat")], today)   # 只看大模型标为“可能催化”的新闻，避免收进不相关的日程
+    except Exception as e:
+        auto = []
+        ISSUES.append(f"新闻日程抽取失败（{type(e).__name__}）")
+    known = set(json.loads((HERE / "events.json").read_text(encoding="utf-8")).get("focus", [])) | {p["n"] for p in pool} | \
+        {c["co"] for c in json.loads((HERE / "techchain.json").read_text(encoding="utf-8"))["companies"]}
+    for a in sorted(auto, key=lambda x: x["when"]):
+        if a["co"] not in known:   # 只收重点公司、候选池公司和技术链公司发起的日程
+            continue
+        d0 = dt.date.fromisoformat(a["when"])
+        if any(abs((dt.date.fromisoformat(c["when"]) - d0).days) <= 3 and (c.get("co") == a["co"] or c["title"][:6] == a["title"][:6]) for c in out):
+            continue
+        out.append({"when": a["when"], "label": a["when"][5:] if a["precise"] else f"{int(a['when'][5:7])} 月", "sure": a["precise"], "region": a["region"],
+                    "type": a["type"], "title": a["title"], "co": a["co"], "src": "新闻：" + a["news"][:60], "auto": True})
+    # 年报预约披露日期（iFinD）：指数成分按日期合并成一条
+    key = ENV.get("IFIND_MCP_KEY", "")
+    if key:
+        try:
+            ifd = IFD["ifd"] or ifind.IFind(key, CACHE, ISSUES)
+            core = [p for p in pool if p["m"] == "A股" and p["themes"] and not p["control"]]
+            dd = ifind.disclosure_dates(ifd, core)
+            by: dict[str, list[str]] = {}
+            for p in core:
+                d = dd.get(ifind.match_key(p["c"]))
+                if d and d >= today:
+                    by.setdefault(d, []).append(p["n"])
+            for d, ns in sorted(by.items()):
+                out.append({"when": d, "label": d[5:], "sure": True, "region": "国内", "type": "财报", "co": "行业", "src": "iFinD 预约披露",
+                            "title": "年报预约披露：" + "、".join(ns[:4]) + (f" 等 {len(ns)} 家" if len(ns) > 4 else "")})
+        except Exception as e:
+            ISSUES.append(f"年报预约披露日期取数失败（{type(e).__name__}）")
+    # 已过去 1–14 天、事件库里还没有的日程：转为待确认事件，人工确认后进入事件回溯
+    try:
+        pend = scan._load(scan.PEND_F, [])
+        ids = {x["id"] for x in pend}
+        added = 0
+        for c in out:
+            gap = (dt.date.fromisoformat(today) - dt.date.fromisoformat(c["when"])).days
+            if 1 <= gap <= 14 and c.get("sure") and c["type"] != "财报" and not _cal_match(c, events):
+                pid = "c" + hashlib.md5((c["when"] + c["title"]).encode("utf-8")).hexdigest()[:8]
+                if pid not in ids:
+                    pend.append({"id": pid, "d": c["when"], "name": c["title"], "co": c.get("co", "其他"), "type": c["type"], "origin": c["region"],
+                                 "src": "催化日历", "url": c["src"] if str(c.get("src", "")).startswith("http") else "", "key": c.get("key", ""), "status": "pending"})
+                    added += 1
+        if added:
+            scan._save(scan.PEND_F, pend)
+            print(f"  催化日历：{added} 条已过期日程转为待确认事件", flush=True)
+    except Exception as e:
+        ISSUES.append(f"催化日历过期检查失败（{type(e).__name__}）")
+    return sorted(out, key=lambda c: c["when"])
+
+
 def main() -> None:
     global REFRESH
     ap = argparse.ArgumentParser()
@@ -1847,6 +1965,7 @@ def main() -> None:
     events_all = list(events)   # 含未通过筛选的，供技术链用
     events = [events[i] for i in keep_idx]
     cells = [cells[i] for i in keep_idx]
+    cal = merge_calendar(cal, news if not args.skip_social else [], pool, events_all, today_s)
     for it in cal:
         it["grade"] = grade_of({"type": it["type"], "co": it.get("co")})[0] if it["type"] in sum(gcfg.get("levels", {}).values(), []) or it["type"] == "政策" else None
 

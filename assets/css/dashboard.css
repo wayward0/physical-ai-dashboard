@@ -134,8 +134,6 @@ a.news-t:hover { color: var(--blue); }
 .more-row { margin-top: var(--s-3); }
 
 /* ── 日历 ── */
-.cal li { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: var(--s-3); padding: 9px 0; border-bottom: 1px solid var(--line); }
-.cal li:last-child { border-bottom: 0; }
 .cal-d { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .cal-d small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
 .cal-t { font-size: 14px; }
@@ -715,3 +713,26 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .pk-hit:disabled { opacity: .5; cursor: default; }
 .pk-hit .pk-act { margin-left: auto; font-size: 12px; color: var(--navy); white-space: nowrap; }
 .pk-row .f-label { white-space: nowrap; }
+/* 催化日历 */
+.cc-sec { display: flex; align-items: center; gap: 8px; margin: var(--s-3) 0 2px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.cc-sec:first-child { margin-top: 0; }
+.cc-more { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
+.cc-l { list-style: none; margin: 0; padding: 0; }
+.cc-i { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s-3); padding: 9px 0; border-bottom: 1px solid var(--line); }
+.cc-i:last-child { border-bottom: 0; }
+.cc-i.is-past { opacity: .85; }
+.cc-d b { display: block; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.cc-d small { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.cc-d small.is-soon { color: var(--up); font-weight: 500; }
+.cc-t { font-size: 14px; line-height: 1.5; }
+.cc-t .tag { margin-right: 6px; height: 20px; }
+.cc-t .gr { vertical-align: 0; margin-right: 4px; }
+.cc-m { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.cc-m a { color: inherit; text-decoration: underline; }
+.cc-est { color: #b7791f; }
+.cc-h { margin-top: 5px; padding: 4px 8px; background: var(--wash); border-radius: 4px; font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+.cc-h b { font-weight: 600; }
+.cc-act .btn-deep { margin-left: 6px; height: 22px; padding: 0 8px; font-size: 12px; }
+.cc-st { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 5px; font-size: 12px; }
+.cc-st .chip { cursor: pointer; }
+.cc-peek { font-size: 12.5px; color: var(--ink-3); line-height: 1.6; margin: 2px 0 0; }

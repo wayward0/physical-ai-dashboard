@@ -310,6 +310,31 @@ def financials(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
     return out
 
 
+def disclosure_dates(ifd: IFind, stocks: list[dict]) -> dict[str, str]:
+    """A 股定期报告预约披露日期（交易所一般在年底前后公布年报预约时间）。每 8 只一问，缓存 3 天。返回 {代码: YYYY-MM-DD}，未公布的不返回。"""
+    f = ifd.cache / "disclosure.json"
+    hit = _cached(f, 24 * 3)
+    if hit is not None:
+        return hit
+    out: dict[str, str] = {}
+    a = [s for s in stocks if s["m"] == "A股"]
+    for i in range(0, len(a), 8):
+        q = ",".join(ifind_code(s["m"], s["c"]) for s in a[i:i + 8]) + "的年报预约披露日期"
+        try:
+            md = ifd.ask("stock", "get_stock_events", q)
+        except Exception as e:
+            ifd.issues.append(f"年报预约披露日期取数失败（{type(e).__name__}）")
+            break
+        for r in parse_tables(md):
+            code = match_key(str(r.get("证券代码", "")))
+            day = next((str(v).strip() for k, v in r.items() if re.search(r"预计披露日期|预约披露", k) and str(v).strip()), "")
+            day = day.replace("-", "").replace("/", "")[:8]
+            if code and re.fullmatch(r"\d{8}", day):
+                out[code] = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+    f.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
 def ipo_info(ifd: IFind, stocks: list[dict]) -> dict[str, dict]:
     """首发日期、发行价、募资额。缓存 30 天。"""
     f = ifd.cache / "ipo.json"
