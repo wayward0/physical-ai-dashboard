@@ -1353,7 +1353,7 @@
       '<div class="grid">' +
       card({ no: '1.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值，右侧为选择的标的（默认各环节龙头，按产业链排列）',
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
-        body: '<div id="picker" hidden></div><div class="mx-time" id="mx-time"></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
+        body: '<div id="picker" hidden></div><div class="mx-time" id="mx-time"></div><div class="mx-layout"><div><div id="mx"></div><div id="mx-sum" aria-live="polite"></div><div id="mx-chk"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
         src: '行情来自新浪财经',
         method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”；选了发起公司时，该公司的全部事件都列出，未通过筛选的灰色显示。成分均值为该市场物理AI指数成分的等权平均超额。默认标的为产业链六个环节的龙头（国内外各取 1–2 家市场公认、市值和业务纯度领先的公司，名单在 pipeline/indices.json 的 show）；“选择标的”里可按环节勾选，或搜索候选池里的任意一只。' +
           (L.evco ? '事件分级：' + L.evco.rule + '级别检验用全部事件（含未通过筛选的），按次日相关市场成分平均超额的绝对值比较；国内事件不计美股。' : '') }) +
@@ -1542,12 +1542,15 @@
         (mono ? '反应强度随级别递减，分级与实际反应一致。' : (pr(chk[0]) >= Math.max.apply(null, chk.map(pr)) ? 'S 级通过筛选的比例最高，但' : '') + '平均反应没有随级别依次递减，分级规则只得到部分验证，需要更多事件校准。') + '</p>';
     })() : '';
     const tn = $('#mx-time-n'); if (tn) tn.textContent = rows.length + ' 个事件';
-    $('#mx').innerHTML = coNote + (rows.length ? '<div class="tbl-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
+    $('#mx').innerHTML = coNote + (rows.length ? '<div class="tbl-wrap mx-scroll"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
       : '<p class="note">' + (co !== '全部' && co !== '其他' && !EVS().some(x => x.e.co === co) ? '事件库里还没有' + esc(co) + '发起的事件，待补充。' : '这个筛选条件下没有事件。') + '</p>') +
       (!state.sel.length ? '<p class="note">还没有选择标的，点右上角“选择标的”。</p>' : '') +
       '<div class="mx-foot"><span class="scale">跌 ' + DOWN.slice().reverse().map(c => '<i style="background:' + c + '"></i>').join('') + '<i style="background:#f1f2f4"></i>' + UP.map(c => '<i style="background:' + c + '"></i>').join('') + ' 涨</span>' +
       '<span>红涨绿跌；个股色阶上限 ±' + cap + '%，成分均值 ±' + capA + '%</span><span>' + gradeTag('S') + gradeTag('A') + gradeTag('B') + '事件级别</span><span>— 当时未上市或上市不足 20 日</span><span>… 窗口尚未走完</span><span><i class="lim-key"></i>一字涨跌停</span>' +
-      (co !== '全部' ? '<span class="mx-out-key">灰色行：未通过筛选</span>' : '') + '</div>' + chkLine;
+      (co !== '全部' ? '<span class="mx-out-key">灰色行：未通过筛选</span>' : '') + '</div>';
+    $('#mx-chk').innerHTML = chkLine;
+    const sc = $('#mx .mx-scroll'), on_ = sc && sc.querySelector('[aria-pressed="true"]');
+    if (on_) { const tr = on_.closest('tr'), top = tr.offsetTop, hd = sc.querySelector('thead').offsetHeight; if (top < sc.scrollTop + hd || top + tr.offsetHeight > sc.scrollTop + sc.clientHeight) sc.scrollTop = top - hd - 4; }
   }
   /* 右侧详情：事件概况（级别、三地成分反应、涨跌最多的标的、相关标的对比）+ 选中标的的走势 */
   function evSummary(x) {
@@ -1557,18 +1560,20 @@
       MKT_ORDER.map(m => { const a = (e.agg || {})[m]; return '<tr><td>' + m + (relMkts(e).indexOf(m) < 0 ? '<span class="muted">（参考）</span>' : '') + '</td>' + (a && a.n ? '<td class="num">' + v(a.d1) + '</td><td class="num">' + v(a.d5) + '</td><td class="num">' + v(a.d20) + '</td><td class="num muted">' + a.n + '</td>' : '<td colspan="4" class="muted">没有可算的成分</td>') + '</tr>'; }).join('') + '</tbody></table>';
     const mv = MKT_ORDER.filter(m => e.mv && e.mv[m] && (e.mv[m].up.length || e.mv[m].down.length)).map(m =>
       '<div class="ev-mv"><b>' + m + '</b><div><span class="muted">涨</span> ' + names(e.mv[m].up) + '</div><div><span class="muted">跌</span> ' + names(e.mv[m].down) + '</div></div>').join('');
-    return '<div class="ev-sum"><div class="block-h">三地物理AI成分平均超额</div>' + aggT +
-      (mv ? '<div class="block-h">5D 超额最大的标的</div>' + mv : '') +
-      (e.cpt ? '<div class="block-h">市场概念板块（同花顺，炒作口径，相对中证全指）</div><table class="tbl tbl--s"><thead><tr><th>板块</th><th class="num">1D</th><th class="num">5D</th><th class="num">20D</th></tr></thead><tbody>' +
+    return '<div class="ev-sum"><div class="ev-sum-h"><b>事件概况</b>' + gradeTag(e.grade) + esc(e.name) + '<span class="muted"> · ' + esc(e.d) + '</span></div><div class="ev-sum-g">' +
+      '<div><div class="block-h">三地物理AI成分平均超额</div>' + aggT + '</div>' +
+      (mv ? '<div><div class="block-h">5D 超额最大的标的</div>' + mv + '</div>' : '') +
+      '<div>' + (e.cpt ? '<div class="block-h">市场概念板块（同花顺，炒作口径，相对中证全指）</div><table class="tbl tbl--s"><thead><tr><th>板块</th><th class="num">1D</th><th class="num">5D</th><th class="num">20D</th></tr></thead><tbody>' +
         e.cpt.map(r => '<tr><td>' + esc(r[0]) + '</td><td class="num">' + v(r[1]) + '</td><td class="num">' + v(r[2]) + '</td><td class="num">' + v(r[3]) + '</td></tr>').join('') + '</tbody></table>' : '') +
       (e.ment ? '<div class="block-h">新闻提及（事件前 3 天至后 10 天，个股新闻里提到该公司或产品）</div><ul class="ev-ment">' +
         e.ment.map(m => '<li><b>' + esc(m[1]) + '</b> <span class="muted">' + esc(m[4]) + '</span> ' + (m[3] ? '<a href="' + esc(m[3]) + '" target="_blank" rel="noopener">' + esc(m[2]) + '</a>' : esc(m[2])) + '</li>').join('') + '</ul>' : '') +
-      (e.url ? '<p class="note">来源：<a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.src || '原文') + '</a>' + (e.auto ? '（每日扫描自动收录，' + esc(e.review || '') + '）' : '') + '</p>' : '') + '</div>';
+      (e.url ? '<p class="note">来源：<a href="' + esc(e.url) + '" target="_blank" rel="noopener">' + esc(e.src || '原文') + '</a>' + (e.auto ? '（每日扫描自动收录，' + esc(e.review || '') + '）' : '') + '</p>' : '') + '</div></div></div>';
   }
   function drawCell() {
     const box = $('#mx-detail');
     const x = state.cell && evById(state.cell.e);
-    if (!x) { box.innerHTML = '<p class="note">点击矩阵里的任意格子，查看事件概况和该标的在事件前后的累计超额收益。</p>'; return; }
+    const sum = $('#mx-sum');
+    if (!x) { box.innerHTML = '<p class="note">点击矩阵里的任意格子，查看该标的在事件前后的累计超额收益；事件概况显示在矩阵下方。</p>'; if (sum) sum.innerHTML = ''; return; }
     const e = x.e, si = state.cell.s;
     const stat = (l, v, cls) => '<div><div class="stat-l">' + l + '</div><div class="stat-v ' + (cls || '') + '">' + v + '</div></div>';
     let html = '<h3>' + gradeTag(e.grade) + esc(e.name) + '</h3><p class="sub">' + esc(e.co || '') + ' · ' + esc(e.origin) + esc(e.type) + ' · 事件日 ' + esc(e.d) + '</p>' +
@@ -1587,8 +1592,9 @@
           '<div class="more-row">' + deepBtn(si, x.ki).replace('>深度分析<', '>深度分析这次反应<') + '</div>';
       } else html += '<p class="note">' + (x.pass ? '这只标的不是物理AI指数成分，' : '未通过筛选的事件') + '只保留 1D、5D、20D 超额，不画走势。</p>';
       html += '</div>';
-    }
-    box.innerHTML = html + evSummary(x);
+    } else html += '<p class="note ev-stock">选中的是 ' + esc(si) + ' 成分均值列，各市场的平均超额见矩阵下方的事件概况；点个股格子可看该标的的走势。</p>';
+    box.innerHTML = html;
+    if (sum) sum.innerHTML = evSummary(x);
     if (!chart) return;
     const c = chart;
     const xs = c.path.map((v, i) => { const t = i - 5; return t === 0 ? 'T' : (t > 0 ? 'T+' + t : 'T' + t); });
