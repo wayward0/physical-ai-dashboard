@@ -1072,7 +1072,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
     """首页“今日盘面”：物理AI候选池 A 股（不含对照组）的涨跌面、涨跌停、封板率、连板、赚钱效应、晋级率、情绪分和板块强弱。
     全部由前复权日线推算，口径同 limit_stats。"""
     chg, up, touch, down, streak, vol, amt = {}, {}, {}, {}, {}, {}, {}
-    meta = {}
+    meta, nrow = {}, {}
     for p in pool:
         df = px.get(p["id"])
         if p["m"] != "A股" or p["control"] or df is None or len(df) < 10 or not {"high", "close"} <= set(df.columns):
@@ -1091,6 +1091,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             vol[p["id"]] = d["volume"]
             amt[p["id"]] = d["close"] * d["volume"]   # 成交额估算：前复权收盘价 × 成交量
         meta[p["id"]] = p
+        nrow[p["id"]] = len(d)
     if len(chg) < 10:
         return {"ok": False}
     C = pd.DataFrame(chg).sort_index()
@@ -1185,7 +1186,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
 
     # 板块强弱：产业链六个环节当日等权涨跌、上涨占比、涨停数、近 5 日涨跌
     c5 = (1 + C.iloc[-5:].fillna(0)).prod() - 1
-    layers = []
+    layers, la20 = [], {}
     for lname in ["算力", "数据", "仿真", "传感器", "本体", "应用"]:
         ids = [s for s in C.columns if meta[s].get("l") == lname and pd.notna(C.iloc[i][s])]
         if not ids:
@@ -1194,6 +1195,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
         best = cc.idxmax()
         la = A[[x for x in ids if x in A]].where(C[[x for x in ids if x in A]].notna()).sum(axis=1) / 1e8
         lpast = la.iloc[max(0, i - 20):i]
+        la20[lname] = r1(float(la.iloc[max(0, i - 19): i + 1].mean()), 1)   # 盘中实时：下一交易日的“前 20 日均值”
         layers.append({"l": lname, "n": len(ids), "avg": r1(float(cc.mean()) * 100, 2), "up": r1(float((cc > 0).mean()) * 100, 0),
                        "amt": r1(float(la.iloc[i]), 1), "amtR": r1(float(la.iloc[i] / lpast.mean()), 2) if len(lpast) >= 10 and lpast.mean() > 0 else None,
                        "zt": int(U.iloc[i][ids].sum()), "d5": r1(float(c5[ids].mean()) * 100, 2),
@@ -1224,12 +1226,25 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
     srt = ci.sort_values()
     movers = {"up": [mover(x) for x in srt.index[::-1][:5]], "down": [mover(x) for x in srt.index[:5]]}
     tiers = [meta[s].get("tier") for s in C.columns]
+    # 盘中实时（前端用腾讯实时价格按同一口径算“今天”）需要的、截至最近收盘日的状态：
+    # base[代码] = [连板数, 近 4 日涨停次数, 近 5 日均量（股）, 近 4 日累计涨跌, 上市不足 5 日]
+    base = {}
+    for sid in C.columns:
+        v5 = V[sid].iloc[max(0, i - 4): i + 1].mean() if sid in V else None
+        r4 = C[sid].iloc[-4:]
+        base[meta[sid]["c"]] = [int(S.iloc[i][sid]), int(U.iloc[max(0, i - 3): i + 1][sid].sum()),
+                                r1(float(v5), 0) if v5 is not None and pd.notna(v5) else None,
+                                r1(float((1 + r4.fillna(0)).prod() - 1), 5), 1 if nrow[sid] < 5 else 0]
+    rt = {"base": base, "win": {k: [f(x) for x in hist[-(win - 1):]] for k, _, f in PARTS},
+          "amt20": [r1(float(x), 1) for x in AMT.iloc[max(0, i - 19): i + 1]], "la20": la20,
+          "br4": r1(float((1 + BR.iloc[-4:]).prod() - 1), 5) if BR is not None and BR.iloc[-4:].notna().all() else None,
+          "bench": "sh000985", "labels": MOOD_LABELS}
     return {"ok": True, "asOf": today["d"], "n": today["n"], "nCore": tiers.count("core"), "nWatch": tiers.count("watch"),
             "today": today, "yday": {k: yday.get(k) for k in ("zt", "zb", "dt", "seal", "height", "upRatio", "score", "label", "promoAll")},
             "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg", "amt", "amtR", "rel")} | {"me": (o.get("me") or {}).get("med")} for o in series],
             "rel5": rel5, "movers": movers,
             "seal20": r1(sum(o["seal"] for o in series if o.get("seal") is not None) / max(1, sum(o.get("seal") is not None for o in series)), 0),
-            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE}
+            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE, "rt": rt}
 
 
 MOVE_TYPES = ["封涨停板", "打开涨停板", "火箭发射", "大笔买入", "高台跳水", "大笔卖出", "封跌停板"]

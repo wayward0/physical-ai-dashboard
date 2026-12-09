@@ -618,3 +618,20 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .chain-cos .tc-rc { padding: 2px 7px; font-size: 12px; }
 .pool-c { display: block; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .has-tip { cursor: help; }
+
+/* 刷新状态条（总览页顶部） */
+.rt-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); flex-wrap: wrap; margin: 0 0 var(--s-4); padding: 10px var(--s-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); font-size: 13px; color: var(--ink-2); }
+.rt-bar:empty { display: none; }
+.rt-l { display: flex; align-items: center; gap: var(--s-2) var(--s-3); flex-wrap: wrap; min-width: 0; }
+.rt-l b { color: var(--ink); font-weight: 600; }
+.rt-r { display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; }
+.rt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 3px rgba(197, 48, 43, .15); }
+.rt-msg { color: var(--amber-ink); background: var(--amber-wash); padding: 2px 8px; border-radius: var(--r-sm); }
+.rt-auto { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+.rt-auto input { accent-color: var(--blue); }
+.btn-rt { background: var(--surface); color: var(--ink); white-space: nowrap; }
+.btn-rt:disabled { opacity: .6; cursor: default; }
+.btn-rt.is-new { background: var(--blue); border-color: var(--blue); color: #fff; }
+.btn-rt.is-new:hover { background: var(--navy); }
+@media (prefers-reduced-motion: no-preference) { .rt-dot { animation: rtPulse 2s ease-in-out infinite; } }
+@keyframes rtPulse { 50% { box-shadow: 0 0 0 5px rgba(197, 48, 43, .05); } }

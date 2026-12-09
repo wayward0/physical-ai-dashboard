@@ -55,6 +55,7 @@
   function mk(id, opt) {
     const el = document.getElementById(id);
     if (!el || !window.echarts) return null;
+    if (charts[id] && charts[id].getDom() !== el) { charts[id].dispose(); delete charts[id]; }
     const c = echarts.getInstanceByDom(el) || echarts.init(el, null, { renderer: 'svg' });
     opt.animation = !reduce; opt.animationDuration = 450; opt.textStyle = { fontFamily: FONT };
     c.setOption(opt, true);
@@ -134,12 +135,12 @@
   let curPage = '';
   function card(o) {
     (REG[curPage] = REG[curPage] || []).push({ no: o.no || '', title: o.title, src: o.src || '', nature: NATURE[String(o.demo)] || '公开资料', method: o.method || '' });
-    const upd = o.demo === 'live' ? L.asOf : o.demo === 'ifind' ? L.val.asOf : '';
+    const upd = o.upd || (o.demo === 'live' ? L.asOf : o.demo === 'ifind' ? L.val.asOf : '');
     return '<section class="card" style="--span:' + (o.span || 12) + '"' + (o.id ? ' id="' + o.id + '"' : '') + '>' +
       '<header class="card-h"><div><h2>' + (o.no ? '<span class="no">' + o.no + '</span>' : '') + esc(o.title) + '</h2>' +
       (o.sub ? '<p class="sub">' + esc(o.sub) + '</p>' : '') + '</div>' + (o.tools || '') + '</header>' +
       '<div class="card-b">' + o.body + '</div>' +
-      (upd ? '<footer class="card-f"><span></span><span class="tag tag--live">更新 ' + md(upd) + '</span></footer>' : o.manual ? '<footer class="card-f"><span></span>' + manualTag(o.manual) + '</footer>' : '') + '</section>';
+      (upd ? '<footer class="card-f"><span></span><span class="tag tag--live">更新 ' + md(upd) + (o.live ? ' ' + esc(o.live) + ' 实时' : '') + '</span></footer>' : o.manual ? '<footer class="card-f"><span></span>' + manualTag(o.manual) + '</footer>' : '') + '</section>';
   }
   /* 人工整理的数据（data.js）标最后更新日期，超过 60 天提示核对 */
   function manualTag(d) {
@@ -318,7 +319,7 @@
     return '<button type="button" class="bd-cell" data-idx="' + esc(key) + '" aria-pressed="' + (state.idx === key) + '" aria-label="' + esc(b.name) + '，点击查看成分与走势">' +
       '<div class="bd-top"><div class="bd-v"><b>' + b.level.toFixed(1) + '</b><span class="' + dir(b.day) + '">' + pct(b.day, 2) + '</span></div>' + spark(b.series.slice(-60), 84, 26, '近 60 个交易日走势') + '</div>' +
       '<div class="bd-m"><span>近一月 <b class="' + dir(b.m1) + '">' + pct(b.m1, 1) + '</b></span><span>年初至今 <b class="' + dir(b.ytd) + '">' + pct(b.ytd, 1) + '</b></span></div>' +
-      '<div class="bd-s">' + esc(sub) + '</div><div class="bd-d">截至 ' + md(b.asOf) + '</div></button>';
+      '<div class="bd-s">' + esc(sub) + '</div><div class="bd-d">截至 ' + md(b.asOf) + (b.live ? ' ' + esc(b.live) + ' 实时估算' : '') + '</div></button>';
   }
   function drawIndex() {
     const box = $('#idx-detail');
@@ -367,10 +368,11 @@
       themes.map(t => '<div class="bd-t">' + t + '</div>' + markets.map(m => boardCell(L.board.find(b => b.theme === t && b.market === m))).join('')).join('') + '</div></div>';
 
     el.innerHTML = pageHead('00', '总览', '行业正在发生什么', '物理AI板块今日盘面、自选标的、最新新闻、接下来的催化、国内外舆情，以及三个主题在四个市场的指数。') +
+      '<div class="rt-bar" id="rt-bar" aria-live="polite"></div>' +
       '<div class="grid">' +
       (L.tape && L.tape.ok ? card({ title: '今日盘面', id: 'mood-card',
-        sub: '物理AI候选池 A 股 ' + L.tape.n + ' 只（核心 ' + L.tape.nCore + '、观察池 ' + L.tape.nWatch + '）· ' + L.tape.asOf + ' 收盘',
-        tools: moodBadge(L.tape.today), body: '<div id="mood"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）；东方财富（涨停池、炸板池、盘口异动）；iFinD（涨停原因类别）',
+        sub: '物理AI候选池 A 股 ' + L.tape.n + ' 只（核心 ' + L.tape.nCore + '、观察池 ' + L.tape.nWatch + '）· ' + L.tape.asOf + (L.tape.live ? (L.tape.live >= '15:00' ? ' 收盘（实时行情）' : ' 盘中 ' + L.tape.live + '（实时，每分钟刷新）') : ' 收盘'),
+        tools: moodBadge(L.tape.today), body: '<div id="mood"></div>', demo: 'live', live: L.tape.live, upd: L.tape.live ? L.tape.asOf : '', src: '新浪财经、腾讯财经（前复权日线）；东方财富（涨停池、炸板池、盘口异动）；iFinD（涨停原因类别）',
         method: '范围：物理AI候选池中的 A 股。涨停、炸板、跌停按前复权日线的涨跌幅推算（与涨停价相差 0.2 个百分点以内算触及），主板 10%、创业板和科创板 20%、北交所 30%，上市前 5 个交易日不计；不是交易所逐笔数据，尾盘封板、盘中多次开板等细节看不出。' +
           '封板率 = 涨停 ÷（涨停 + 炸板）。赚钱效应 = 昨日涨停股今天的涨跌幅（中位数、均值、翻红率即收红的比例）。晋级率 = 昨天 N 板的股票今天继续涨停的比例。板块强弱按产业链六个环节等权平均。成交额 = 各股前复权收盘价 × 成交量之和（估算），与前 20 个交易日均值相比 ≥1.3 倍记放量、≤0.8 倍记缩量。相对大盘 = 候选池等权涨跌减中证全指涨跌；近 5 日为各股 5 日涨跌的平均减中证全指 5 日涨跌。“5天N板”= 近 5 个交易日（含今天）的涨停次数；近 5 日多次涨停 = 涨停 ≥2 次但今天没有涨停。环节量能 = 环节当日成交额 ÷ 前 20 日均值。涨停原因、首次封板时间、炸板次数、盘口异动只有当天的数据，不进情绪分和走势图。' + L.tape.rule }) : '') +
       card({ title: '自选与标注', sub: '自选标的的表现和分析师标注；自选保存在本机浏览器', body: '<div id="watch"></div>' }) +
@@ -393,7 +395,7 @@
         method: '编制规则：' + L.rule + '。全球指数为已编制的分市场指数（至少两个）按日收益等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
       '</div>';
     if (L.tape && L.tape.ok) drawMood();
-    drawIndex(); drawWatch(); drawNews(); drawCal(); if ($('#res')) drawRes(); drawCn(); drawHn();
+    drawIndex(); drawWatch(); drawNews(); drawCal(); if ($('#res')) drawRes(); drawCn(); drawHn(); drawRtBar();
   }
   const MOOD_C = { 冰点: '#2a62b8', 偏冷: '#6b8fc9', 中性: '#6b7488', 偏热: '#d98600', 高潮: '#c5302b' };
   function moodBadge(t) {
@@ -428,7 +430,7 @@
       tile('涨跌面', '<span class="up">' + t.adv + '</span> / <span class="down">' + t.dec + '</span>', '上涨占比 ' + (t.upRatio == null ? '—' : t.upRatio + '%') + '<br>前日 ' + (y.upRatio == null ? '—' : y.upRatio + '%')) +
       tile('相对大盘', t.rel == null ? '—' : '<span class="' + dir(t.rel) + '">' + (t.rel > 0 ? '+' : '') + t.rel.toFixed(2) + '</span><small> 点</small>',
         '等权 ' + sg(t.avg) + ' · 全指 ' + sg(t.bench) + '<br>' + (m.rel5 ? '近 5 日' + rel(m.rel5.rel, '') : '')) +
-      tile('成交额', t.amt == null ? '—' : Math.round(t.amt).toLocaleString() + ' 亿', (t.amtR == null ? '' : '20 日均值的 ' + t.amtR.toFixed(2) + ' 倍 · <b>' + (t.amtR >= 1.3 ? '放量' : t.amtR <= 0.8 ? '缩量' : '平量') + '</b>') +
+      tile('成交额', t.amt == null ? '—' : Math.round(t.amt).toLocaleString() + ' 亿', (t.amtR == null ? '' : (t.live ? '按已交易时间折算，' : '') + '20 日均值的 ' + t.amtR.toFixed(2) + ' 倍 · <b>' + (t.amtR >= 1.3 ? '放量' : t.amtR <= 0.8 ? '缩量' : '平量') + '</b>') +
         '<br>前日 ' + (s.length > 1 && s[s.length - 2].amt != null ? Math.round(s[s.length - 2].amt).toLocaleString() + ' 亿' : '—') + ' ' + spark(s.map(x => x.amt), 64, 16, '近 20 日成交额')) +
       tile('涨停 / 跌停', '<span class="up">' + t.zt + '</span> / <span class="down">' + t.dt + '</span>', '炸板 ' + t.zb + ' · 封板率 ' + (t.seal == null ? '—' : t.seal + '%') + '<br>封板率 20 日均 ' + (m.seal20 == null ? '—' : m.seal20 + '%')) +
       tile('连板高度', t.height ? t.height + ' 板' : '—', (m.ladder.length && m.ladder[0].h > 1 ? esc(m.ladder[0].names.slice(0, 3).map(x => x.n).join('、')) + (m.ladder[0].names.length > 3 ? ' 等 ' + m.ladder[0].names.length + ' 只' : '') : '今天没有连板股') + '<br>2 板以上 ' + t.ge2 + ' 只') +
@@ -1582,8 +1584,252 @@
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'watch-q') addWatch(); });
   loadNotes();
 
+  /* ───────────── 刷新与盘中实时 ─────────────
+     收盘数据由定时任务生成（每天 06:30、工作日 16:30）；页面开着时每 5 分钟检查 live.js 是否有新版本，有就提示重新载入。
+     盘中由浏览器直接取腾讯行情（qt.gtimg.cn，允许跨域，非官方接口），按 build.py 的同一口径重算今日盘面、自选的当日涨跌和指数看板的当日点位；
+     新闻、研报、舆情等不变。取不到或不在交易时段时保持收盘数据。涨跌停用腾讯给出的涨跌停价判断（收盘数据按日线涨跌幅推算，口径略有差别）。 */
+  const RT = { live: '', k: 0, at: '', msg: '', busy: false, fresh: false, auto: store.get('pai.rtAuto', true), lm: null };
+  const ORIG = {
+    tape: L.tape ? JSON.parse(JSON.stringify(L.tape)) : null,
+    last: L.pool.map(p => (p.last ? Object.assign({}, p.last) : null)),
+    board: L.board.map(b => ({ level: b.level, day: b.day, m1: b.m1, ytd: b.ytd, asOf: b.asOf, n: (b.series || []).length, nd: (b.dates || []).length,
+      members: (b.members || []).map(m => ({ day: m.day, m1: m.m1, ytd: m.ytd })) }))
+  };
+  const bjNow = () => new Date(Date.now() + 8 * 36e5);   /* 用 getUTC* 读出北京时间 */
+  const bjDay = () => bjNow().toISOString().slice(0, 10);
+  const bjMin = () => { const d = bjNow(); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+  function sessionOpen() {   /* A 股/港股 9:30–16:05，美股 21:30–次日 05:05（北京时间，含夏令时余量） */
+    const w = bjNow().getUTCDay(), m = bjMin(), wk = w > 0 && w < 6;
+    return (wk && ((m >= 570 && m <= 695) || (m >= 780 && m <= 965))) || (wk && m >= 1290) || (w > 1 && w < 7 && m <= 305);
+  }
+  const tcCode = p => (p.m === 'A股' ? (/^(92|43|83|87)/.test(p.c) ? 'bj' : /^[69]/.test(p.c) ? 'sh' : 'sz') + p.c : p.m === '港股' ? 'hk' + p.c : 'us' + p.c);
+  const r2 = v => Math.round(v * 100) / 100, r1 = v => Math.round(v * 10) / 10;
+  const avgOf = a => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+  function parseQ(txt) {
+    const out = {};
+    txt.split(';').forEach(line => {
+      const m = line.match(/v_([\w.]+)="([^"]*)"/);
+      if (!m || !m[2]) return;
+      const f = m[2].split('~'), k = m[1], ts = f[30] || '';
+      let d, t;
+      if (/^\d{14}$/.test(ts)) { d = ts.slice(0, 4) + '-' + ts.slice(4, 6) + '-' + ts.slice(6, 8); t = ts.slice(8, 10) + ':' + ts.slice(10, 12); }
+      else { const x = ts.match(/(\d{4})[-/](\d{2})[-/](\d{2})\s+(\d{2}):(\d{2})/); if (!x) return; d = x[1] + '-' + x[2] + '-' + x[3]; t = x[4] + ':' + x[5]; }
+      const px = +f[3], pc = +f[4];
+      if (!(px > 0) || !(pc > 0)) return;
+      const a = /^(sh|sz|bj)/.test(k);
+      out[k] = { px, pc, chg: (px / pc - 1) * 100, hi: +f[33], amt: a ? +f[37] * 1e4 : +f[37], vol: +f[6], up: a ? +f[47] : 0, dn: a ? +f[48] : 0, d, t };
+    });
+    return out;
+  }
+  async function fetchQuotes(codes) {
+    const parts = [];
+    for (let i = 0; i < codes.length; i += 60) parts.push(codes.slice(i, i + 60));
+    const res = await Promise.all(parts.map(c => fetch('https://qt.gtimg.cn/q=' + c.join(','), { cache: 'no-store' }).then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.arrayBuffer();
+    })));
+    const dec = new TextDecoder('gbk'), out = {};
+    res.forEach(b => Object.assign(out, parseQ(dec.decode(b))));
+    return out;
+  }
+  /* 今日盘面：口径同 build.py market_mood 的 day()，“昨天”的状态取自 tape.rt.base */
+  function rtTape(q) {
+    const T0 = ORIG.tape;
+    if (!T0 || !T0.ok || !T0.rt) return null;
+    const rt = T0.rt;
+    let day = '';
+    L.pool.forEach(p => { const x = p.m === 'A股' && !p.control && rt.base[p.c] && q[tcCode(p)]; if (x && x.d > T0.asOf && x.d > day) day = x.d; });
+    if (!day) return null;
+    const rows = [];
+    let tm = '';
+    L.pool.forEach(p => {
+      if (p.m !== 'A股' || p.control || !rt.base[p.c]) return;
+      const x = q[tcCode(p)], b = rt.base[p.c];
+      if (!x || x.d !== day || (!x.vol && !x.amt)) return;   /* 没报价或停牌 */
+      if (x.t > tm) tm = x.t;
+      const ok = !b[4], zt = ok && x.up > 0 && x.px >= x.up - 0.005, touch = ok && x.up > 0 && x.hi >= x.up - 0.005;
+      rows.push({ p, b, x, r: x.chg / 100, zt, zb: touch && !zt, dt: ok && x.dn > 0 && x.px <= x.dn + 0.005, h: zt ? b[0] + 1 : 0, z5: b[1] + (zt ? 1 : 0), amt: x.amt, sh: x.amt / x.px });
+    });
+    if (rows.length < 10) return null;
+    const hm = tm.split(':').map(Number), mm = hm[0] * 60 + hm[1];
+    const frac = Math.min(240, Math.max(1, mm <= 690 ? mm - 570 : mm < 780 ? 120 : 120 + mm - 780)) / 240;   /* 已交易时间占全天的比例 */
+    const n = rows.length, cnt = f => rows.filter(f).length;
+    const o = { d: day, n, adv: cnt(r => r.r > 0), dec: cnt(r => r.r < 0), flat: cnt(r => r.r === 0), avg: r2(avgOf(rows.map(r => r.r)) * 100),
+      zt: cnt(r => r.zt), zb: cnt(r => r.zb), dt: cnt(r => r.dt), height: Math.max.apply(null, rows.map(r => r.h)), ge2: cnt(r => r.h >= 2), live: tm, frac };
+    o.seal = o.zt + o.zb ? Math.round(o.zt / (o.zt + o.zb) * 100) : null;
+    o.upRatio = r1(o.adv / n * 100);
+    o.amt = r1(rows.reduce((s, r) => s + r.amt, 0) / 1e8);
+    const m20 = avgOf(rt.amt20);
+    o.amtR = rt.amt20.length >= 10 && m20 > 0 ? r2(o.amt / frac / m20) : null;
+    const bq = q[rt.bench];
+    if (bq && bq.d === day) { o.bench = r2(bq.chg); o.rel = r2(o.avg - o.bench); }
+    const yz = rows.filter(r => r.b[0] > 0);
+    if (yz.length) {
+      const rr = yz.map(r => r.r * 100).sort((a, b) => a - b), mid = rr.length >> 1;
+      o.me = { n: yz.length, med: r2(rr.length % 2 ? rr[mid] : (rr[mid - 1] + rr[mid]) / 2), avg: r2(avgOf(rr)), red: Math.round(rr.filter(v => v > 0).length / rr.length * 100), again: yz.filter(r => r.zt).length };
+      o.promo = {};
+      [['1进2', b => b === 1], ['2进3', b => b === 2], ['3板以上', b => b >= 3]].forEach(([k, f]) => { const s = yz.filter(r => f(r.b[0])); o.promo[k] = [s.filter(r => r.zt).length, s.length]; });
+      o.promoAll = Math.round(o.me.again / yz.length * 100);
+    }
+    const PARTS = [['upRatio', '上涨家数占比', x => x.upRatio], ['zt', '涨停家数', x => x.zt], ['seal', '封板率', x => x.seal], ['me', '赚钱效应', x => x.me && x.me.med], ['promo', '晋级率', x => x.promoAll]];
+    o.parts = PARTS.map(([k, t, f]) => {
+      const v = f(o) == null ? null : f(o), xs = (rt.win[k] || []).concat([v]).filter(x => x != null);
+      return { k, t, v, p: v == null || xs.length < 20 ? null : Math.round((xs.filter(x => x < v).length + 0.5 * xs.filter(x => x === v).length) / xs.length * 100) };
+    });
+    const ps = o.parts.map(x => x.p).filter(x => x != null);
+    o.score = ps.length ? Math.round(avgOf(ps)) : null;
+    o.label = o.score == null ? null : (rt.labels.find(x => o.score < x[0]) || [0, null])[1];
+    const pick = x => ({ n: x.p.n, c: x.p.c, tier: x.p.tier, l: x.p.l });
+    const hs = {};
+    rows.filter(r => r.zt).forEach(r => (hs[r.h] = hs[r.h] || []).push(Object.assign(pick(r), { z5: r.z5 })));
+    const prevAt = h => Object.keys(rt.base).filter(c => rt.base[c][0] === h).length;
+    const ladder = Object.keys(hs).map(Number).sort((a, b) => b - a).map(h => ({ h, names: hs[h], from: h > 1 ? prevAt(h - 1) : null }));
+    const c5 = r => ((1 + (r.b[3] || 0)) * (1 + r.r) - 1) * 100;
+    const layers = ['算力', '数据', '仿真', '传感器', '本体', '应用'].map(l => {
+      const xs = rows.filter(r => r.p.l === l);
+      if (!xs.length) return null;
+      const best = xs.reduce((a, b) => (b.r > a.r ? b : a)), amt = xs.reduce((s, r) => s + r.amt, 0) / 1e8, a20 = rt.la20 && rt.la20[l];
+      return { l, n: xs.length, avg: r2(avgOf(xs.map(r => r.r)) * 100), up: Math.round(xs.filter(r => r.r > 0).length / xs.length * 100), amt: r1(amt),
+        amtR: a20 > 0 ? r2(amt / frac / a20) : null, zt: xs.filter(r => r.zt).length, d5: r2(avgOf(xs.map(c5))), lead: { n: best.p.n, chg: r2(best.r * 100) } };
+    }).filter(Boolean).sort((a, b) => b.avg - a.avg);
+    const srt = rows.slice().sort((a, b) => a.r - b.r);
+    const mover = r => Object.assign(pick(r), { chg: r2(r.r * 100), vr: r.b[2] > 0 ? r2(r.sh / frac / r.b[2]) : null, amt: r.amt >= 1e6 ? r2(r.amt / 1e8) : null, zt: r.zt, zb: r.zb });
+    const series = T0.series.slice(-19).concat([{ d: day, zt: o.zt, zb: o.zb, dt: o.dt, upRatio: o.upRatio, score: o.score, promoAll: o.promoAll == null ? null : o.promoAll, avg: o.avg, amt: o.amt, amtR: o.amtR, rel: o.rel == null ? null : o.rel, me: o.me ? o.me.med : null }]);
+    let rel5 = T0.rel5;
+    if (bq && bq.d === day && rt.br4 != null) { const p5 = avgOf(rows.map(c5)), b5 = ((1 + rt.br4) * (1 + bq.chg / 100) - 1) * 100; rel5 = { pool: r2(p5), bench: r2(b5), rel: r2(p5 - b5) }; }
+    const ty = T0.today;
+    return Object.assign({}, T0, {
+      asOf: day, live: tm, n, nCore: rows.filter(r => r.p.tier === 'core').length, nWatch: rows.filter(r => r.p.tier !== 'core').length,
+      today: o, yday: { zt: ty.zt, zb: ty.zb, dt: ty.dt, seal: ty.seal, height: ty.height, upRatio: ty.upRatio, score: ty.score, label: ty.label, promoAll: ty.promoAll },
+      series, rel5, ladder, layers, moves: null,
+      seal20: T0.seal20,
+      broke: rows.filter(r => r.zb).map(r => Object.assign(pick(r), { chg: r2(r.r * 100) })),
+      down: rows.filter(r => r.dt).map(pick),
+      trend: rows.filter(r => r.z5 >= 2 && !r.zt).sort((a, b) => b.z5 - a.z5 || b.r - a.r).map(r => Object.assign(pick(r), { z5: r.z5, chg: r2(r.r * 100) })),
+      movers: { up: srt.slice(-5).reverse().map(mover), down: srt.slice(0, 5).map(mover) },
+      themes: T0.themes.map(t => { const b = L.board.find(x => x.market === 'A股' && x.theme === t.t); return Object.assign({}, t, { day: b ? b.day : t.day }); })
+    });
+  }
+  /* 自选与标的池：报价日期晚于收盘数据的，当日涨跌换成实时，近一月、年初至今按当日涨跌复利近似 */
+  function rtPool(q) {
+    let k = 0;
+    L.pool.forEach((p, i) => {
+      const o = ORIG.last[i], x = q[tcCode(p)];
+      p.last = o;
+      if (!o || !o.d || !x || x.d <= o.d || (!x.vol && !x.amt)) return;
+      const g = 1 + x.chg / 100, ny = x.d.slice(0, 4) !== o.d.slice(0, 4);
+      p.last = Object.assign({}, o, { d: x.d, chg: r2(x.chg), m1: o.m1 == null ? null : r1(((1 + o.m1 / 100) * g - 1) * 100),
+        ytd: ny ? r1(x.chg) : o.ytd == null ? null : r1(((1 + o.ytd / 100) * g - 1) * 100), live: x.t });
+      k++;
+    });
+    return k;
+  }
+  /* 指数看板：分市场指数按当前成分权重和实时涨跌估算当日点位（停牌成分按 0 计）；全球合成指数不动 */
+  function rtBoard(q) {
+    L.board.forEach((b, j) => {
+      const o = ORIG.board[j];
+      if (b.series) b.series.length = o.n;
+      if (b.dates) b.dates.length = o.nd;
+      Object.assign(b, { level: o.level, day: o.day, m1: o.m1, ytd: o.ytd, asOf: o.asOf, live: '' });
+      (b.members || []).forEach((m, i) => Object.assign(m, o.members[i]));
+      if (b.composite || b.level == null || !(b.members || []).length) return;
+      let sw = 0, sr = 0, cw = 0, d = '', t = '';
+      b.members.forEach(m => {
+        sw += m.w || 0;
+        const x = q[tcCode({ m: b.market, c: m.c })];
+        if (!x || x.d <= b.asOf) return;
+        cw += m.w || 0; sr += (m.w || 0) * x.chg;
+        if (x.d > d) d = x.d;
+        if (x.t > t) t = x.t;
+        const g = 1 + x.chg / 100;
+        Object.assign(m, { day: r2(x.chg), m1: m.m1 == null ? null : r1(((1 + m.m1 / 100) * g - 1) * 100), ytd: m.ytd == null ? null : r1(((1 + m.ytd / 100) * g - 1) * 100) });
+      });
+      if (!sw || cw < sw / 2) return;   /* 有实时报价的成分不足一半权重，不估算 */
+      const dy = sr / sw, g = 1 + dy / 100, ny = d.slice(0, 4) !== String(o.asOf).slice(0, 4);
+      Object.assign(b, { level: Math.round(o.level * g * 10) / 10, day: r2(dy), m1: o.m1 == null ? null : r1(((1 + o.m1 / 100) * g - 1) * 100),
+        ytd: ny ? r1(dy) : o.ytd == null ? null : r1(((1 + o.ytd / 100) * g - 1) * 100), asOf: d, live: t });
+      if (b.series) b.series.push(b.level);
+      if (b.dates) b.dates.push(d);
+    });
+  }
+  function visiblePage() { const p = $('.page:not([hidden])'); return p ? p.dataset.page : ''; }
+  function rtRerender() {
+    const vis = visiblePage();
+    ['overview', 'chain', 'market'].forEach(n => {
+      if (n !== vis) { done[n] = false; return; }
+      const y = window.scrollY;
+      curPage = n; REG[n] = []; pages[n]($('.page[data-page="' + n + '"]'));
+      window.scrollTo(0, y);
+    });
+    $('#asof').textContent = RT.live ? L.tape.asOf + ' ' + RT.live + (RT.live >= '15:00' ? ' 实时' : ' 盘中') : (L.asOf || D.asOf);
+  }
+  async function rtRefresh(manual) {
+    if (RT.busy) return;
+    RT.busy = true; RT.msg = ''; drawRtBar();
+    try {
+      const codes = Array.from(new Set(L.pool.map(tcCode).concat(ORIG.tape && ORIG.tape.rt ? [ORIG.tape.rt.bench] : [])));
+      const q = await fetchQuotes(codes);
+      const k = rtPool(q);
+      rtBoard(q);
+      const T = rtTape(q);
+      L.tape = T || ORIG.tape;
+      RT.live = T ? T.live : '';   /* A 股盘面重算了才显示时间 */
+      RT.k = k;
+      RT.at = bjNow().toISOString().slice(11, 16);
+      if (!k && manual) RT.msg = '没有比收盘数据更新的行情（不在交易时段，或今天休市）';
+      rtRerender();
+    } catch (e) {
+      RT.msg = '实时行情取数失败（' + (e.message || e) + '），显示的是收盘数据';
+    }
+    RT.busy = false; drawRtBar();
+  }
+  async function checkNew() {
+    try {
+      const r = await fetch('assets/js/live.js', { method: 'HEAD', cache: 'no-store' });
+      const v = r.headers.get('ETag') || r.headers.get('Last-Modified');
+      if (!v) return;
+      if (RT.lm == null) RT.lm = v;
+      else if (v !== RT.lm && !RT.fresh) { RT.fresh = true; drawRtBar(); }
+    } catch (e) { /* 检查不了就不提示 */ }
+  }
+  function nextRun() {   /* 定时任务：每天 06:30，工作日 16:30；生成约需 15 分钟 */
+    const w = bjNow().getUTCDay(), m = bjMin();
+    if (m < 390) return '今天 06:30';
+    if (w > 0 && w < 6 && m < 990) return '今天 16:30';
+    return '明天 06:30';
+  }
+  function drawRtBar() {
+    const el = $('#rt-bar');
+    if (!el) return;
+    const done15 = RT.live >= '15:00';
+    const left = RT.live
+      ? (done15 ? '' : '<span class="rt-dot" aria-hidden="true"></span>') + '<b>' + (done15 ? 'A 股已收盘 · 实时行情 ' : '盘中实时 ') + esc(RT.live) + '</b><span>腾讯行情 · 今日盘面、自选和分市场指数已按实时价格重算' + (done15 ? '（正式收盘数据 ' + nextRun() + ' 生成）' : '') + '；全球合成指数、新闻、研报、舆情为 ' + esc(L.generatedAt || '') + ' 生成</span>'
+      : RT.k ? '<b>实时行情</b><span>港股、美股 ' + RT.k + ' 只标的的当日涨跌已按腾讯报价更新；A 股为 ' + esc(L.asOf || '') + ' 收盘数据 · 下次更新 ' + nextRun() + '</span>'
+      : '<b>收盘数据</b><span>行情截至 ' + esc(L.asOf || '') + ' · 生成于 ' + esc(L.generatedAt || '') + ' · 下次更新 ' + nextRun() + '</span>';
+    el.innerHTML = '<div class="rt-l">' + left + (RT.msg ? '<span class="rt-msg">' + esc(RT.msg) + '</span>' : '') + '</div><div class="rt-r">' +
+      (RT.fresh ? '<button type="button" class="btn-more btn-rt is-new" data-rt="reload">有新数据，点击载入</button>' : '') +
+      '<label class="rt-auto" title="交易时段内每 60 秒自动刷新（页面在后台时暂停）"><input type="checkbox" data-rt="auto"' + (RT.auto ? ' checked' : '') + '> 盘中自动刷新</label>' +
+      '<button type="button" class="btn-more btn-rt" data-rt="refresh"' + (RT.busy ? ' disabled' : '') + '>' + (RT.busy ? '刷新中…' : '↻ 刷新') + '</button></div>';
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-rt]');
+    if (!b) return;
+    if (b.dataset.rt === 'reload') { sessionStorage.setItem('pai.y', String(window.scrollY)); location.reload(); }
+    else if (b.dataset.rt === 'refresh') { if (RT.fresh) { sessionStorage.setItem('pai.y', String(window.scrollY)); location.reload(); } else { checkNew(); rtRefresh(true); } }
+  });
+  document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.rt === 'auto') { RT.auto = e.target.checked; store.set('pai.rtAuto', RT.auto); } });
+  function rtInit() {
+    const y = +sessionStorage.getItem('pai.y');
+    if (y) { sessionStorage.removeItem('pai.y'); setTimeout(() => window.scrollTo(0, y), 300); }
+    checkNew();
+    rtRefresh(false);
+    setInterval(() => { if (!document.hidden && RT.auto && sessionOpen()) rtRefresh(false); }, 60000);
+    setInterval(() => { if (!document.hidden) checkNew(); }, 300000);
+  }
+
   $('#asof').textContent = L.asOf || D.asOf;
   const gen = $('#gen'); if (gen && L.generatedAt) gen.textContent = '数据更新于 ' + L.generatedAt + '。';
   const ml = $('#method-link'); if (ml) ml.hidden = !INTERNAL;
   show(location.hash.slice(1) || 'overview');
+  rtInit();
 })();
