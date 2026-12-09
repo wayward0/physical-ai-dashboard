@@ -24,10 +24,13 @@
   };
 
   const MKT_ORDER = ['美股', '港股', 'A股'];
-  const defaultSel = () => L.pool.map((p, i) => i).filter(i => L.pool[i].show).sort((a, b) => MKT_ORDER.indexOf(L.pool[a].m) - MKT_ORDER.indexOf(L.pool[b].m));
+  const SEG_ORDER = ['算力', '数据', '仿真', '传感器', '本体', '应用'];
+  const segIx = p => (SEG_ORDER.indexOf(p.l) < 0 ? 9 : SEG_ORDER.indexOf(p.l));
+  const selSort = (a, b) => segIx(L.pool[a]) - segIx(L.pool[b]) || MKT_ORDER.indexOf(L.pool[a].m) - MKT_ORDER.indexOf(L.pool[b].m) || a - b;
+  const defaultSel = () => L.pool.map((p, i) => i).filter(i => L.pool[i].show).sort(selSort);
   /* 已选标的按“市场:代码”保存（股票池变动后序号会错位）；旧版按序号保存的 pai.sel 不再读取 */
   const poolKey = p => p.m + ':' + p.c;
-  const savedSel = (store.get('pai.sel2', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
+  const savedSel = (store.get('pai.sel3', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
     moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btDay: null, btStMore: false,
@@ -1251,11 +1254,11 @@
       (L.evco ? '<div class="f-group"><span class="f-label">发起公司</span>' + seg('evCo', ['全部'].concat(L.evco.focus, ['其他']), state.evCo, '发起公司') + '</div>' +
         '<div class="f-group"><span class="f-label">事件级别</span>' + seg('evGrade', ['全部', 'S', 'A', 'B'], state.evGrade, '事件级别') + '</div>' : '') + '</div>' +
       '<div class="grid">' +
-      card({ no: '2.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值，右侧为你选择的标的',
+      card({ no: '2.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值，右侧为选择的标的（默认各环节龙头，按产业链排列）',
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
         body: '<div id="picker" hidden></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
         src: '行情来自新浪财经',
-        method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”；选了发起公司时，该公司的全部事件都列出，未通过筛选的灰色显示。成分均值为该市场物理AI指数成分的等权平均超额。' +
+        method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”；选了发起公司时，该公司的全部事件都列出，未通过筛选的灰色显示。成分均值为该市场物理AI指数成分的等权平均超额。默认标的为产业链六个环节的龙头（国内外各取 1–2 家市场公认、市值和业务纯度领先的公司，名单在 pipeline/indices.json 的 show）；“选择标的”里可按环节勾选，或搜索候选池里的任意一只。' +
           (L.evco ? '事件分级：' + L.evco.rule + '级别检验用全部事件（含未通过筛选的），按次日相关市场成分平均超额的绝对值比较；国内事件不计美股。' : '') }) +
       card({ no: '2.2', title: '按事件类型汇总', sub: '各市场物理AI指数成分的平均超额收益，国内、海外分开统计', body: '<div id="types"></div>',
         tools: L.evco ? seg('typesBy', ['按类型', '按级别'], state.typesBy, '汇总方式') : '', demo: 'live', src: '由 2.1 的回溯结果汇总',
@@ -1325,14 +1328,32 @@
     const box = $('#picker');
     box.hidden = !state.picker;
     if (!state.picker) return;
-    box.innerHTML = MKT_ORDER.map(m => '<div class="pk-row"><span class="f-label">' + m + '</span><div class="chips">' +
-      L.pool.map((p, i) => (p.m === m && (p.themes.length || p.reps.length || p.control) ? '<button type="button" class="pk" data-pick="' + i + '" aria-pressed="' + (state.sel.indexOf(i) > -1) + '" title="' + esc(why(p)) + '">' + esc(p.n) + '</button>' : '')).join('') + '</div></div>').join('') +
-      '<div class="pk-row"><span class="f-label"></span><div class="chips"><button type="button" class="btn-more" data-pickall="default">恢复默认</button><button type="button" class="btn-more" data-pickall="all">全选</button>' +
-      '<span class="f-label">选择保存在这台电脑的浏览器里；鼠标停在名称上可看入选理由</span></div></div>';
+    const chip = i => { const p = L.pool[i]; return '<button type="button" class="pk' + (p.show ? ' pk--lead' : '') + '" data-pick="' + i + '" aria-pressed="' + (state.sel.indexOf(i) > -1) + '" title="' + esc((p.show ? '龙头 · ' : '') + p.m + ' ' + p.c + (why(p) ? ' · ' + why(p) : '')) + '">' +
+      esc(p.n) + '<small>' + p.m.slice(0, 1) + '</small></button>'; };
+    const listed = i => { const p = L.pool[i]; return p.themes.length || p.reps.length || p.control || state.sel.indexOf(i) > -1; };
+    box.innerHTML = '<div class="pk-search"><input type="search" id="pk-q" placeholder="搜索候选池里的标的：名称或代码" autocomplete="off" value="' + esc(state.pkQ || '') + '"><div id="pk-res"></div></div>' +
+      SEG_ORDER.map(l => {
+        const ids = L.pool.map((p, i) => i).filter(i => L.pool[i].l === l && listed(i)).sort((a, b) => (L.pool[b].show ? 1 : 0) - (L.pool[a].show ? 1 : 0) || MKT_ORDER.indexOf(L.pool[a].m) - MKT_ORDER.indexOf(L.pool[b].m) || a - b);
+        return ids.length ? '<div class="pk-row"><span class="f-label">' + l + '</span><div class="chips">' + ids.map(chip).join('') + '</div></div>' : '';
+      }).join('') +
+      '<div class="pk-row"><span class="f-label"></span><div class="chips"><button type="button" class="btn-more" data-pickall="default">恢复默认（各环节龙头）</button><button type="button" class="btn-more" data-pickall="none">清空</button>' +
+      '<span class="f-label">深色为已选，带边框的是龙头；“美/港/A”为市场。选择保存在这台电脑的浏览器里</span></div></div>';
+    drawPkRes();
+  }
+  /* 搜索结果：候选池全部标的（包括没在上面列出的），最多 12 条 */
+  function drawPkRes() {
+    const el = $('#pk-res'); if (!el) return;
+    const q = (state.pkQ || '').trim().toLowerCase();
+    if (!q) { el.innerHTML = ''; return; }
+    const hasCell = i => L.cells.some(r => r && r[i]);
+    const hit = L.pool.map((p, i) => i).filter(i => L.pool[i].n.toLowerCase().indexOf(q) > -1 || L.pool[i].c.toLowerCase().indexOf(q) > -1).slice(0, 12);
+    el.innerHTML = hit.length ? hit.map(i => { const p = L.pool[i], on = state.sel.indexOf(i) > -1, ok = hasCell(i);
+      return '<button type="button" class="pk-hit" data-pick="' + i + '" aria-pressed="' + on + '"' + (ok || on ? '' : ' disabled') + '><b>' + esc(p.n) + '</b><span class="muted">' + p.c + ' · ' + p.m + ' · ' + (p.l || '—') + (p.show ? ' · 龙头' : '') + '</span><span class="pk-act">' + (on ? '已选，点击移除' : ok ? '添加' : '无行情') + '</span></button>'; }).join('')
+      : '<p class="note">候选池里没有“' + esc(state.pkQ) + '”。看板只收研报点名和官方指数成分的公司。</p>';
   }
   function setSel(sel) {
-    state.sel = sel.slice().sort((a, b) => MKT_ORDER.indexOf(L.pool[a].m) - MKT_ORDER.indexOf(L.pool[b].m) || a - b);
-    store.set('pai.sel2', state.sel.map(i => poolKey(L.pool[i])));
+    state.sel = sel.slice().sort(selSort);
+    store.set('pai.sel3', state.sel.map(i => poolKey(L.pool[i])));
     if (state.cell && state.sel.indexOf(state.cell.s) < 0) state.cell = null;
     drawPicker(); drawMatrix(); drawCell();
   }
@@ -1375,7 +1396,7 @@
     const co = state.evCo, coNote = co === '全部' ? '' :
       '<p class="mx-note">' + (co === '其他' ? '“其他”为重点公司以外的发起方（行业组织、政府和其他公司）。' : '<b>' + esc(co) + '</b> 发起的全部事件。') + '未通过筛选的事件灰色显示。</p>';
     const head = '<tr><th></th>' + MKT_ORDER.map((m, i) => '<th scope="col" class="mx-agg' + (i === 2 ? ' mx-sep' : '') + '" title="' + m + '物理AI指数成分的平均超额收益">' + m + '<small>成分均值</small></th>').join('') +
-      cols.map(s => '<th scope="col" title="' + esc(why(L.pool[s])) + '">' + esc(L.pool[s].n) + '<small>' + L.pool[s].m + '</small></th>').join('') + '</tr>';
+      cols.map((s, j) => '<th scope="col"' + (j && L.pool[cols[j - 1]].l !== L.pool[s].l ? ' class="mx-seg"' : '') + ' title="' + esc((L.pool[s].show ? '龙头 · ' : '') + why(L.pool[s])) + '">' + esc(L.pool[s].n) + '<small>' + esc(L.pool[s].l || '') + ' · ' + L.pool[s].m + '</small></th>').join('') + '</tr>';
     const body = rows.map(x => {
       const e = x.e;
       const agg = MKT_ORDER.map((m, i) => {
@@ -1385,12 +1406,12 @@
         return '<td' + sep + '>' + btn(x, m, v, null, m + '成分均值（' + a.n + ' 只）', capA) + '</td>';
       }).join('');
       return '<tr' + (x.pass ? '' : ' class="is-out"') + '><th scope="row" title="' + esc(e.co + ' · ' + e.origin + ' · ' + e.type + ' · ' + (e.gradeWhy || '') + (x.pass ? '' : ' · 未通过筛选：' + (e.why || ''))) + '">' +
-        '<span class="mx-rh">' + gradeTag(e.grade) + '<span class="mx-rn">' + esc(e.name) + '<small>' + esc(e.d) + ' · ' + esc(e.co || e.origin) + (e.auto ? ' · <span class="auto-tag" title="每日扫描自动收录，' + esc(e.review || '') + '">自动</span>' : '') + '</small></span></span></th>' + agg + cols.map(si => {
-          const c = x.cell(si);
-          if (!c) return '<td class="na" title="当时未上市，或上市不足 20 个交易日">—</td>';
+        '<span class="mx-rh">' + gradeTag(e.grade) + '<span class="mx-rn">' + esc(e.name) + '<small>' + esc(e.d) + ' · ' + esc(e.co || e.origin) + (e.auto ? ' · <span class="auto-tag" title="每日扫描自动收录，' + esc(e.review || '') + '">自动</span>' : '') + '</small></span></span></th>' + agg + cols.map((si, j) => {
+          const c = x.cell(si), sg = j && L.pool[cols[j - 1]].l !== L.pool[si].l ? ' mx-seg' : '';
+          if (!c) return '<td class="na' + sg + '" title="当时未上市，或上市不足 20 个交易日">—</td>';
           const v = c[k];
-          if (v == null) return '<td class="na" title="事件后的交易日还不够，这个窗口尚未走完">…</td>';
-          return '<td>' + btn(x, si, v, c, L.pool[si].n, cap) + '</td>';
+          if (v == null) return '<td class="na' + sg + '" title="事件后的交易日还不够，这个窗口尚未走完">…</td>';
+          return '<td class="' + sg.trim() + '">' + btn(x, si, v, c, L.pool[si].n, cap) + '</td>';
         }).join('') + '</tr>';
     }).join('');
     const chk = EVCO().check || [];
@@ -1444,7 +1465,7 @@
           (c.flag ? '<p class="note">当日为' + c.flag + '，无法正常成交，收益率不代表真实可得收益。</p>' : '') +
           '<p class="note">曲线为相对事件前一日收盘的累计超额收益。</p>' +
           '<div class="more-row">' + deepBtn(si, x.ki).replace('>深度分析<', '>深度分析这次反应<') + '</div>';
-      } else html += '<p class="note">未通过筛选的事件只保留 1D、5D、20D 超额，不画走势。</p>';
+      } else html += '<p class="note">' + (x.pass ? '这只标的不是物理AI指数成分，' : '未通过筛选的事件') + '只保留 1D、5D、20D 超额，不画走势。</p>';
       html += '</div>';
     }
     box.innerHTML = html + evSummary(x);
@@ -1773,6 +1794,7 @@
   }
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 
+  document.addEventListener('input', e => { if (e.target.id === 'pk-q') { state.pkQ = e.target.value; drawPkRes(); } });
   document.addEventListener('change', e => {
     if (e.target.id === 'mood-day') setMoodDay(e.target.value);
     if (e.target.id === 'bt-cyc') selCyc(+e.target.value);
@@ -1857,7 +1879,7 @@
       return;
     }
     const pa = t.closest('[data-pickall]');
-    if (pa) { setSel(pa.dataset.pickall === 'all' ? L.pool.map((p, i) => i).filter(i => L.pool[i].themes.length || L.pool[i].reps.length || L.pool[i].control) : defaultSel()); return; }
+    if (pa) { setSel(pa.dataset.pickall === 'none' ? [] : defaultSel()); return; }
     const tg = t.closest('[data-toggle="picker"]');
     if (tg) { state.picker = !state.picker; drawPicker(); return; }
     const cc = t.closest('[data-layer]');

@@ -15,6 +15,7 @@
   "grading": {
     "head": [
       "OpenAI",
+      "Anthropic",
       "谷歌",
       "英伟达",
       "特斯拉",
@@ -40,10 +41,11 @@
         "澄清公告"
       ]
     },
-    "rule": "事前分级：头部公司（OpenAI、谷歌/DeepMind、英伟达、特斯拉、Meta、字节、华为）发布模型、产品或量产推送为 S；国家级政策为 S。头部公司的开源、融资并购、IPO、行业大会、财报，以及其他公司的模型、产品发布或量产推送为 A。其余为 B（演示与赛事、行业组织的大会、其他公司的融资和上市等）。单个事件可人工改定并写明理由。"
+    "rule": "事前分级：头部公司（OpenAI、Anthropic、谷歌/DeepMind、英伟达、特斯拉、Meta、字节、华为）发布模型、产品或量产推送为 S；国家级政策为 S。头部公司的开源、融资并购、IPO、行业大会、财报，以及其他公司的模型、产品发布或量产推送为 A。其余为 B（演示与赛事、行业组织的大会、其他公司的融资和上市等）。单个事件可人工改定并写明理由。"
   },
   "focus": [
     "OpenAI",
+    "Anthropic",
     "谷歌",
     "英伟达",
     "特斯拉",
@@ -62,12 +64,28 @@
       "src": "工业和信息化部"
     },
     {
+      "d": "2023-11-06",
+      "name": "OpenAI 开发者大会：GPT-4 Turbo、GPTs",
+      "co": "OpenAI",
+      "type": "产品发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2024-02-15",
       "name": "Sora 发布",
       "co": "OpenAI",
       "type": "模型发布",
       "origin": "海外",
       "src": "OpenAI"
+    },
+    {
+      "d": "2024-03-04",
+      "name": "Anthropic 发布 Claude 3",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
     },
     {
       "d": "2024-03-13",
@@ -113,6 +131,14 @@
       "src": "宇树科技"
     },
     {
+      "d": "2024-05-13",
+      "name": "OpenAI 发布 GPT-4o",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2024-05-15",
       "name": "字节发布豆包大模型家族（大模型价格战）",
       "co": "字节",
@@ -128,6 +154,14 @@
       "origin": "海外",
       "after": true,
       "src": "NVIDIA"
+    },
+    {
+      "d": "2024-06-20",
+      "name": "Anthropic 发布 Claude 3.5 Sonnet",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
     },
     {
       "d": "2024-07-04",
@@ -146,6 +180,14 @@
       "src": "世界机器人大会"
     },
     {
+      "d": "2024-09-12",
+      "name": "OpenAI 发布推理模型 o1-preview",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2024-10-08",
       "name": "字节发布 GR-2 机器人模型",
       "co": "字节",
@@ -162,6 +204,14 @@
       "origin": "海外",
       "after": true,
       "src": "Tesla"
+    },
+    {
+      "d": "2024-10-22",
+      "name": "Anthropic 发布 Computer Use 与新版 Claude 3.5 Sonnet",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
     },
     {
       "d": "2024-12-04",
@@ -188,6 +238,14 @@
       "src": "财联社"
     },
     {
+      "d": "2024-12-20",
+      "name": "OpenAI 预告 o3 推理模型",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2025-01-06",
       "name": "Cosmos 发布（CES 2025）",
       "co": "英伟达",
@@ -195,6 +253,14 @@
       "origin": "海外",
       "after": true,
       "src": "NVIDIA"
+    },
+    {
+      "d": "2025-01-23",
+      "name": "OpenAI 发布 Operator 智能体",
+      "co": "OpenAI",
+      "type": "产品发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
     },
     {
       "d": "2025-01-28",
@@ -214,6 +280,22 @@
       "type": "模型发布",
       "origin": "海外",
       "src": "Figure AI"
+    },
+    {
+      "d": "2025-02-24",
+      "name": "Anthropic 发布 Claude 3.7 Sonnet 与 Claude Code",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
+    },
+    {
+      "d": "2025-02-27",
+      "name": "OpenAI 发布 GPT-4.5",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
     },
     {
       "d": "2025-03-05",
@@ -241,12 +323,28 @@
       "src": "NVIDIA"
     },
     {
+      "d": "2025-04-16",
+      "name": "OpenAI 发布 o3、o4-mini",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2025-04-19",
       "name": "北京亦庄人形机器人半程马拉松",
       "co": "行业",
       "type": "演示与赛事",
       "origin": "国内",
       "src": "北京经济技术开发区"
+    },
+    {
+      "d": "2025-05-22",
+      "name": "Anthropic 发布 Claude 4",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
     },
     {
       "d": "2025-06-11",
@@ -297,6 +395,22 @@
       "src": "Google DeepMind"
     },
     {
+      "d": "2025-08-05",
+      "name": "OpenAI 开源 gpt-oss",
+      "co": "OpenAI",
+      "type": "开源发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
+      "d": "2025-08-07",
+      "name": "OpenAI 发布 GPT-5",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2025-08-08",
       "name": "2025 世界机器人大会开幕",
       "co": "行业",
@@ -319,6 +433,14 @@
       "type": "产品发布",
       "origin": "海外",
       "src": "NVIDIA"
+    },
+    {
+      "d": "2025-09-29",
+      "name": "Anthropic 发布 Claude Sonnet 4.5",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
     },
     {
       "d": "2025-09-30",
@@ -356,6 +478,30 @@
       "src": "1X Technologies"
     },
     {
+      "d": "2025-11-12",
+      "name": "OpenAI 发布 GPT-5.1",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
+      "d": "2025-11-24",
+      "name": "Anthropic 发布 Claude Opus 4.5",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "Anthropic 官网"
+    },
+    {
+      "d": "2025-12-11",
+      "name": "OpenAI 发布 GPT-5.2",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "OpenAI 官网"
+    },
+    {
       "d": "2026-01-05",
       "name": "CES 2026：英伟达物理AI模型、吉利 WAM",
       "co": "英伟达",
@@ -372,6 +518,22 @@
       "origin": "海外",
       "after": true,
       "src": "Google"
+    },
+    {
+      "d": "2026-02-05",
+      "name": "OpenAI 发布 GPT-5.3-Codex",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
+    },
+    {
+      "d": "2026-02-05",
+      "name": "Anthropic 发布 Claude Opus 4.6",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（Anthropic 官网与第三方汇总）"
     },
     {
       "d": "2026-02-06",
@@ -406,6 +568,14 @@
       "src": "新浪财经"
     },
     {
+      "d": "2026-03-05",
+      "name": "OpenAI 发布 GPT-5.4",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
+    },
+    {
       "d": "2026-03-16",
       "name": "GTC 2026：英伟达发布 GR00T N1.7、预览 N2",
       "co": "英伟达",
@@ -432,6 +602,14 @@
       "src": "央广网"
     },
     {
+      "d": "2026-04-16",
+      "name": "Anthropic 发布 Claude Opus 4.7",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（Anthropic 官网与第三方汇总）"
+    },
+    {
       "d": "2026-04-17",
       "name": "群核科技港股上市",
       "co": "群核科技",
@@ -448,12 +626,28 @@
       "src": "华为"
     },
     {
+      "d": "2026-04-23",
+      "name": "OpenAI 发布 GPT-5.5",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
+    },
+    {
       "d": "2026-06-01",
       "name": "Cosmos 3 发布",
       "co": "英伟达",
       "type": "模型发布",
       "origin": "海外",
       "src": "NVIDIA"
+    },
+    {
+      "d": "2026-06-09",
+      "name": "Anthropic 发布 Claude Fable 5、Mythos 5",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（Anthropic 官网与第三方汇总）"
     },
     {
       "d": "2026-06-11",
@@ -499,12 +693,52 @@
       "src": "新华网"
     },
     {
+      "d": "2026-07-09",
+      "name": "OpenAI GPT-5.6 全面开放",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
+    },
+    {
+      "d": "2026-07-24",
+      "name": "Anthropic 发布 Claude Opus 5",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（Anthropic 官网与第三方汇总）"
+    },
+    {
       "d": "2026-08-19",
       "name": "宇树科技科创板上市",
       "co": "宇树",
       "type": "IPO",
       "origin": "国内",
       "src": "新浪财经"
+    },
+    {
+      "d": "2026-09-03",
+      "name": "OpenAI 发布 GPT-6 Astra",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
+    },
+    {
+      "d": "2026-09-22",
+      "name": "OpenAI 发布 GPT-6 Sol、Luna",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
+    },
+    {
+      "d": "2026-09-22",
+      "name": "Anthropic 发布 Claude Opus 5.5",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（Anthropic 官网与第三方汇总）"
     },
     {
       "d": "2026-09-28",
@@ -540,12 +774,28 @@
       "src": "36氪"
     },
     {
+      "d": "2026-11-09",
+      "name": "Anthropic 发布 Claude Fable 5.2、Mythos 5.2",
+      "co": "Anthropic",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（Anthropic 官网与第三方汇总）"
+    },
+    {
       "d": "2026-11-16",
       "name": "AMD 完成收购 World Labs",
       "co": "AMD",
       "type": "融资并购",
       "origin": "海外",
       "src": "AMD"
+    },
+    {
+      "d": "2026-11-18",
+      "name": "OpenAI 发布 GPT-6.2",
+      "co": "OpenAI",
+      "type": "模型发布",
+      "origin": "海外",
+      "src": "公开报道（OpenAI 官网与媒体）"
     },
     {
       "d": "2026-11-21",

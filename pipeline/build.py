@@ -1754,8 +1754,8 @@ def main() -> None:
         row = []
         for j, p in enumerate(pool):
             df = px.get(p["id"])
-            rel = p["themes"] or p["in"] or p["control"]   # 观察池里只有官方来源的公司不做事件回溯，控制输出体积
-            row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None and rel else None)
+            # 候选池全部标的都做事件回溯（标的选择里可搜索添加任意一只）；成分均值和级别检验仍只用物理AI指数成分
+            row.append(event_cell(df, bench.get(p["m"]), p["m"], ev) if df is not None else None)
         cells.append(row)
 
     # 事件筛选：用三个维度判断事件有没有引起市场反应，按各市场物理AI指数成分统计
@@ -1934,7 +1934,9 @@ def main() -> None:
         "reports": reports,
         "rule": ucfg["rule"],
         "events": events,
-        "cells": cells,
+        # 非指数成分（只能搜索添加的标的）只留 1D/5D/20D，不带走势，控制输出体积
+        "cells": [[c if c is None or pool[j]["themes"] or pool[j]["in"] or pool[j]["control"] else {k: c[k] for k in ("t0", "d1", "d5", "d20", "flag")}
+                   for j, c in enumerate(row)] for row in cells],
         "evx": evx,
         "evco": {"focus": evcfg.get("focus", []), "rule": gcfg.get("rule", ""), "check": grade_check},
         "scan": {"log": scanres["log"], "pending": [{k: v for k, v in e.items() if k != "key"} for e in scanres["pending"]],
