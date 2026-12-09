@@ -668,7 +668,8 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .cyc-det .bars + .block-h, .cyc-det .cyc-lead + .block-h { margin-top: var(--s-4); }
 .bt-cmp { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-6); margin: 0 0 var(--s-3); }
 .bt-cmp > div { min-width: 96px; }
-.bt-cmp-v { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.bt-cmp-v { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
+.bt-cmp-v b { white-space: nowrap; }
 .bt-cmp-v b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bt-cmp .is-now .bt-cmp-v b { font-size: 26px; }
 .ph-chip { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 500; color: #fff; background: var(--pc); white-space: nowrap; }

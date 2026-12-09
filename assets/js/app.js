@@ -432,10 +432,14 @@
     const sg = (x, d) => (x == null ? '—' : '<span class="' + dir(x) + '">' + pct(x, d == null ? 1 : d) + '</span>');
     const co = c => B.sm[c] || [c, '', ''];
     const nm = c => '<span class="' + (co(c)[2] === 'core' ? 'mood-core' : '') + '">' + esc(co(c)[0]) + '</span>';
-    /* 1. 对比：最新一天与前日、一周前、一月前 */
-    const K = n - 1, cmp = [['', K], ['前日', K - 1], ['一周前', K - 5], ['一月前', K - 21]].filter(x => x[1] >= 0);
-    const cmpRow = '<div class="bt-cmp">' + cmp.map(([l, k], i) => '<div class="' + (i ? '' : 'is-now') + '"><div class="stat-l">' + (l || B.d[k] + ' 收盘') + (l ? ' <span class="muted">' + md(B.d[k]) + '</span>' : '') + '</div>' +
-      '<div class="bt-cmp-v"><b style="color:' + (MOOD_C[btLabel(B.s[k])] || C.ink) + '">' + (B.s[k] == null ? '—' : B.s[k]) + '</b>' + phChip(btPh(k)) + '</div></div>').join('') + '</div>';
+    /* 1. 当前状态：最新一天的情绪分和阶段（已持续几天），以及所在的一轮（起点、第几天、本轮峰值） */
+    const K = n - 1, phK = btPh(K), cK = btCycOf(all, K);
+    let run = 1; while (K - run >= 0 && btPh(K - run) === phK) run++;
+    let pkK = -1; if (cK) for (let k = cK.ka; k <= Math.min(cK.kb, K); k++) if (B.s[k] != null && (pkK < 0 || B.s[k] > B.s[pkK])) pkK = k;
+    const cmpRow = '<div class="bt-cmp"><div class="is-now"><div class="stat-l">' + B.d[K] + ' 收盘</div>' +
+      '<div class="bt-cmp-v"><b style="color:' + (MOOD_C[btLabel(B.s[K])] || C.ink) + '">' + (B.s[K] == null ? '—' : B.s[K]) + '</b>' + phChip(phK) + '<span class="muted">' + (phK ? '第 ' + run + ' 天' : '') + '</span></div></div>' +
+      (cK ? '<div><div class="stat-l">所在周期</div><div class="bt-cmp-v"><b>第 ' + cK.no + ' 轮</b><span class="muted">' + md(B.d[cK.ka]) + ' 起 · 第 ' + (K - cK.ka + 1) + ' 天' +
+        (pkK >= 0 ? ' · 本轮峰值 ' + B.s[pkK] + '（' + md(B.d[pkK]) + '）' : '') + (cK.ph ? ' · ' + (cK.ph === 'down' ? '退潮中' : '升温中') : '') + '</span></div></div>' : '') + '</div>';
     /* 2. 主图 or 各轮对比 */
     const chart = state.btMode === '各轮对比' ? '<div class="chart" id="bt-ov" style="height:250px"></div>' : '<div class="chart" id="bt-chart" style="height:320px"></div>' +
       '<div class="bt-key">' + Object.keys(PH_C).map(p => '<span><i style="background:' + PH_C[p] + '"></i>' + p + '</span>').join('') +
