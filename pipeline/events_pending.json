@@ -118,5 +118,29 @@
   "url": "",
   "key": "",
   "status": "pending"
+ },
+ {
+  "id": "sead3e664",
+  "d": "2026-12-09",
+  "name": "T早报｜字节跳动调整组织架构；微软总裁呼吁监管AI；谷歌发布全新图像生成模型",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·财新网",
+  "url": "https://www.caixin.com/2026-12-09/102513402.html",
+  "key": "字节|t早报字节跳动调整组",
+  "status": "pending"
+ },
+ {
+  "id": "sfccf2788",
+  "d": "2026-12-09",
+  "name": "宇树通用人形基础模型全面升级重磅开源",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·www.unitree.com",
+  "url": "https://www.unitree.com/news/47",
+  "key": "宇树|宇树通用人形基础模型",
+  "status": "pending"
  }
 ]
