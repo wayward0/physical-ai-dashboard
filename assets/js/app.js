@@ -37,7 +37,7 @@
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false,
-    win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '核心指数', poolMore: false,
+    win: '1D', evType: '全部', evOrigin: '全部', evCo: '全部', evGrade: '全部', evTime: '全部', evFrom: '', evTo: '', typesBy: '按类型', picker: false, idx: '物理AI|A股', idxMore: false, idxWatch: false, poolTier: '核心指数', poolMore: false,
     sel: savedSel.length ? savedSel : defaultSel(),
     cell: null, techCo: (L.tech && L.tech.companies[0] && L.tech.companies[0].co) || '', techWin: '1D', techProd: null
   };
@@ -1233,9 +1233,9 @@
   function goMarket(co, evId) {
     state.evCo = L.evco.focus.indexOf(co) > -1 ? co : '全部';
     state.cell = evId ? { e: evId, s: 'A股' } : null;
-    if (evId) ['evType', 'evGrade', 'evOrigin'].forEach(g => { state[g] = '全部'; });
+    if (evId) ['evType', 'evGrade', 'evOrigin', 'evTime'].forEach(g => { state[g] = '全部'; });
     location.hash = 'market';
-    if (done.market) { ['evCo', 'evType', 'evGrade', 'evOrigin'].forEach(g => $$('[data-seg="' + g + '"] .seg-b').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === state[g]))); drawMatrix(); drawCell(); }
+    if (done.market) { drawEvTime(); ['evCo', 'evType', 'evGrade', 'evOrigin', 'evTime'].forEach(g => $$('[data-seg="' + g + '"] .seg-b').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === state[g]))); drawMatrix(); drawCell(); }
   }
 
   /* ───────────── 2 产业链与技术演进（原“企业与产业链”和“技术演进”两页合并） ───────────── */
@@ -1353,7 +1353,7 @@
       '<div class="grid">' +
       card({ no: '1.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值，右侧为选择的标的（默认各环节龙头，按产业链排列）',
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
-        body: '<div id="picker" hidden></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
+        body: '<div id="picker" hidden></div><div class="mx-time" id="mx-time"></div><div class="mx-layout"><div><div id="mx"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
         src: '行情来自新浪财经',
         method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”；选了发起公司时，该公司的全部事件都列出，未通过筛选的灰色显示。成分均值为该市场物理AI指数成分的等权平均超额。默认标的为产业链六个环节的龙头（国内外各取 1–2 家市场公认、市值和业务纯度领先的公司，名单在 pipeline/indices.json 的 show）；“选择标的”里可按环节勾选，或搜索候选池里的任意一只。' +
           (L.evco ? '事件分级：' + L.evco.rule + '级别检验用全部事件（含未通过筛选的），按次日相关市场成分平均超额的绝对值比较；国内事件不计美股。' : '') }) +
@@ -1371,7 +1371,7 @@
       '</div>';
     (REG.market = REG.market || []).push({ no: '', title: '事件热度口径', src: '《看板修改方案》3.3', nature: '口径说明', method: '', heat: true });
 
-    drawPicker(); drawMatrix(); drawCell(); drawTypes(); if (L.val.ok) drawVal(); if (L.limits && L.limits.ok) drawLimits();
+    drawEvTime(); drawPicker(); drawMatrix(); drawCell(); drawTypes(); if (L.val.ok) drawVal(); if (L.limits && L.limits.ok) drawLimits();
 
     const col = [C.blue, C.amber, C.rose, C.teal];
     const s = L.chart.series.map((x, i) => lineSeries(x.name.split('（')[0], x.data, col[i], { endLabel: { show: true, formatter: '{a}', color: C.ink, fontSize: 12, fontFamily: FONT, distance: 6 }, labelLayout: { moveOverlap: 'shiftY' } }));
@@ -1465,11 +1465,33 @@
   const gradeTag = g => (g ? '<span class="gr gr--' + g + '" title="' + g + ' 级事件">' + g + '</span>' : '');
   const relMkts = e => (e.origin === '国内' ? ['港股', 'A股'] : MKT_ORDER);
   const mean = xs => { xs = xs.filter(v => v != null); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
-  function evRows() {
-    const co = state.evCo;
-    return EVS().filter(x => (co === '全部' ? x.pass : coOf(x.e) === co) && (state.evGrade === '全部' || x.e.grade === state.evGrade) &&
-      (state.evType === '全部' || x.e.type === state.evType) && (state.evOrigin === '全部' || x.e.origin === state.evOrigin));
+  /* 事件时间：近 N 月按北京时间今天往前推；年份只列事件库里有的 */
+  const evYears = () => Array.from(new Set(EVS().map(x => x.e.d.slice(0, 4)))).sort().reverse();
+  const monthsAgo = n => { const d = new Date(bjDay() + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 10); };
+  function evSpan() {
+    const t = state.evTime;
+    if (t === '近 3 月') return [monthsAgo(3), '9999'];
+    if (t === '近半年') return [monthsAgo(6), '9999'];
+    if (t === '近 1 年') return [monthsAgo(12), '9999'];
+    if (/^\d{4}$/.test(t)) return [t + '-01-01', t + '-12-31'];
+    if (t === '自定义') return [state.evFrom || '0000', state.evTo || '9999'];
+    return ['0000', '9999'];
   }
+  function drawEvTime() {
+    const box = $('#mx-time'); if (!box) return;
+    const ds = EVS().map(x => x.e.d).sort(), lo = ds[0], hi = bjDay();
+    if (state.evTime === '自定义') { if (!state.evTo) state.evTo = hi; if (!state.evFrom) state.evFrom = monthsAgo(12); }
+    box.innerHTML = '<span class="f-label">事件时间</span>' + seg('evTime', ['全部', '近 3 月', '近半年', '近 1 年'].concat(evYears(), ['自定义']), state.evTime, '事件时间') +
+      (state.evTime === '自定义' ? '<span class="mx-time-c"><input type="date" class="dp-sel" id="ev-from" min="' + lo + '" max="' + hi + '" value="' + state.evFrom + '" aria-label="起始日">' +
+        '<span class="muted">至</span><input type="date" class="dp-sel" id="ev-to" min="' + lo + '" max="' + hi + '" value="' + state.evTo + '" aria-label="截止日"></span>' : '') +
+      '<span class="muted" id="mx-time-n"></span>';
+  }
+  function evRows() {
+    const co = state.evCo, [d0, d1] = evSpan();
+    return EVS().filter(x => (co === '全部' ? x.pass : coOf(x.e) === co) && (state.evGrade === '全部' || x.e.grade === state.evGrade) &&
+      (state.evType === '全部' || x.e.type === state.evType) && (state.evOrigin === '全部' || x.e.origin === state.evOrigin) && x.e.d >= d0 && x.e.d <= d1);
+  }
+  on.evTime = () => { drawEvTime(); drawMatrix(); drawCell(); };
   const mxCols = () => ({ cols: state.sel });
   function cellOk(rows, cols, cl) {
     if (!cl) return false;
@@ -1519,6 +1541,7 @@
         chk.map(r => gradeTag(r.g) + r.abs1.toFixed(2) + '%（' + r.n + ' 个，通过筛选 ' + r.pass + ' 个，' + pr(r) + '%）').join('　') + '。' +
         (mono ? '反应强度随级别递减，分级与实际反应一致。' : (pr(chk[0]) >= Math.max.apply(null, chk.map(pr)) ? 'S 级通过筛选的比例最高，但' : '') + '平均反应没有随级别依次递减，分级规则只得到部分验证，需要更多事件校准。') + '</p>';
     })() : '';
+    const tn = $('#mx-time-n'); if (tn) tn.textContent = rows.length + ' 个事件';
     $('#mx').innerHTML = coNote + (rows.length ? '<div class="tbl-wrap"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
       : '<p class="note">' + (co !== '全部' && co !== '其他' && !EVS().some(x => x.e.co === co) ? '事件库里还没有' + esc(co) + '发起的事件，待补充。' : '这个筛选条件下没有事件。') + '</p>') +
       (!state.sel.length ? '<p class="note">还没有选择标的，点右上角“选择标的”。</p>' : '') +
@@ -1727,6 +1750,11 @@
   document.addEventListener('input', e => { if (e.target.id === 'pk-q') { state.pkQ = e.target.value; drawPkRes(); } });
   document.addEventListener('change', e => {
     if (e.target.id === 'bt-cyc') selCyc(+e.target.value);
+    if ((e.target.id === 'ev-from' || e.target.id === 'ev-to') && e.target.value) {
+      state[e.target.id === 'ev-from' ? 'evFrom' : 'evTo'] = e.target.value;
+      if (state.evFrom > state.evTo) { const x = state.evFrom; state.evFrom = state.evTo; state.evTo = x; drawEvTime(); }
+      drawMatrix(); drawCell();
+    }
     if ((e.target.id === 'idx-from' || e.target.id === 'idx-to') && e.target.value) {
       state[e.target.id === 'idx-from' ? 'idxFrom' : 'idxTo'] = e.target.value;
       if (state.idxFrom > state.idxTo) { const x = state.idxFrom; state.idxFrom = state.idxTo; state.idxTo = x; drawIdxCustom(); }

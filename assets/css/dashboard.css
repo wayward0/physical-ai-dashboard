@@ -756,3 +756,8 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .cc-st { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 5px; font-size: 12px; }
 .cc-st .chip { cursor: pointer; }
 .cc-peek { font-size: 12.5px; color: var(--ink-3); line-height: 1.6; margin: 2px 0 0; }
+
+/* 1.1 事件时间 */
+.mx-time { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: var(--s-3); }
+.mx-time-c { display: inline-flex; align-items: center; gap: 6px; }
+.mx-time-c .dp-sel { width: 140px; }
