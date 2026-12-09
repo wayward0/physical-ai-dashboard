@@ -33,7 +33,7 @@
   const savedSel = (store.get('pai.sel3', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部', calGrade: '全部', calMore: false,
-    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btDay: null, btStMore: false,
+    moodDay: '', mdOpen: false, mdMon: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btDay: null, btStMore: false,
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false,
@@ -678,18 +678,51 @@
   }
   function setMoodDay(d) {
     state.moodDay = d === L.tape.asOf ? '' : d || '';
+    state.mdOpen = false;
     drawMood();
+  }
+  /* 交易日回看的小日历：可回看的交易日可点，底色为当天情绪档位 */
+  function drawMoodTools(m) {
+    m = m || moodView();
+    const ds = moodDays(), cur = m.asOf, at = ds.indexOf(cur), live = L.tape.live && L.tape.live < '15:00';
+    const btnTxt = cur + (at === 0 ? (live ? ' 盘中' : '') + '（最新）' : '');
+    let pop = '';
+    if (state.mdOpen && ds.length) {
+      const lo = ds[ds.length - 1].slice(0, 7), hi = ds[0].slice(0, 7);
+      let mon = state.mdMon || cur.slice(0, 7);
+      if (mon < lo) mon = lo; if (mon > hi) mon = hi;
+      state.mdMon = mon;
+      const y = +mon.slice(0, 4), mo = +mon.slice(5, 7), first = new Date(Date.UTC(y, mo - 1, 1)), nd = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+      const sc = {}; L.tape.series.forEach(r => (sc[r.d] = r));
+      const labels = (L.tape.rt && L.tape.rt.labels) || [];
+      const lbl = v => (v == null ? null : (labels.find(x => v < x[0]) || [0, null])[1]);
+      let cells = '';
+      for (let i = 0; i < (first.getUTCDay() + 6) % 7; i++) cells += '<span></span>';
+      for (let dd = 1; dd <= nd; dd++) {
+        const d = mon + '-' + String(dd).padStart(2, '0'), r = sc[d], ok = ds.indexOf(d) > -1, lb = r && lbl(r.score);
+        if (!ok) { cells += '<span class="mdp-d is-off">' + dd + '</span>'; continue; }
+        const tip = d + (lb ? ' · ' + lb + ' 情绪分 ' + r.score : '') + (r && r.avg != null ? ' · 平均 ' + pct(r.avg, 2) : '') + (d === ds[0] ? ' · 最新' : '');
+        cells += '<button type="button" class="mdp-d' + (d === cur ? ' is-on' : '') + (d === ds[0] ? ' is-new' : '') + '" data-mdpick="' + d + '" style="--mc:' + (MOOD_C[lb] || '#9aa3b2') + '" title="' + esc(tip) + '" aria-label="' + esc(tip) + '" aria-pressed="' + (d === cur) + '">' + dd + '</button>';
+      }
+      pop = '<div class="mdp" role="dialog" aria-label="选择交易日">' +
+        '<div class="mdp-h"><button type="button" class="mdp-nav" data-mdmon="-1"' + (mon <= lo ? ' disabled' : '') + ' aria-label="上个月">‹</button><b>' + y + ' 年 ' + mo + ' 月</b>' +
+        '<button type="button" class="mdp-nav" data-mdmon="1"' + (mon >= hi ? ' disabled' : '') + ' aria-label="下个月">›</button></div>' +
+        '<div class="mdp-g">' + '一二三四五六日'.split('').map(w => '<span class="mdp-w">' + w + '</span>').join('') + cells + '</div>' +
+        '<div class="mdp-f">' + Object.keys(MOOD_C).map(k => '<i style="--mc:' + MOOD_C[k] + '"></i>' + k).join('') +
+        (at > 0 ? '<button type="button" class="btn-link" data-mdpick="' + ds[0] + '">回到最新</button>' : '') + '</div>' +
+        '<p class="mdp-n">可回看最近 ' + ds.length + ' 个交易日</p></div>';
+    }
+    $('#mood-tools').innerHTML = '<div class="mood-day" role="group" aria-label="交易日回看">' +
+      '<button type="button" class="btn-more mday-b" data-mday="1"' + (at >= ds.length - 1 ? ' disabled' : '') + ' aria-label="前一交易日">‹</button>' +
+      '<button type="button" class="dp-sel mdp-btn" data-mdopen aria-haspopup="dialog" aria-expanded="' + !!state.mdOpen + '">' + btnTxt + '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg></button>' +
+      '<button type="button" class="btn-more mday-b" data-mday="-1"' + (at <= 0 ? ' disabled' : '') + ' aria-label="后一交易日">›</button>' + pop + '</div>' + moodBadge(m.today);
   }
   function moodSub(m) {
     return '物理AI候选池 A 股 ' + m.n + ' 只（核心 ' + m.nCore + '、观察池 ' + m.nWatch + '）· ' + m.asOf + (m.past ? ' 收盘（回看）' : m.live ? (m.live >= '15:00' ? ' 收盘' : ' 盘中 ' + m.live) : ' 收盘');
   }
   function drawMood() {
     const m = moodView(), t = m.today, y = m.yday, k = m.upto, s = m.series;
-    const ds = moodDays(), cur = m.asOf, at = ds.indexOf(cur);
-    $('#mood-tools').innerHTML = '<div class="mood-day" role="group" aria-label="交易日回看">' +
-      '<button type="button" class="btn-more mday-b" data-mday="1"' + (at >= ds.length - 1 ? ' disabled' : '') + ' aria-label="前一交易日">‹</button>' +
-      '<select class="dp-sel" id="mood-day" aria-label="选择交易日">' + ds.map((d, i) => '<option value="' + d + '"' + (d === cur ? ' selected' : '') + '>' + d + (i === 0 ? (L.tape.live && L.tape.live < '15:00' ? ' 盘中' : '') + '（最新）' : '') + '</option>').join('') + '</select>' +
-      '<button type="button" class="btn-more mday-b" data-mday="-1"' + (at <= 0 ? ' disabled' : '') + ' aria-label="后一交易日">›</button></div>' + moodBadge(t);
+    drawMoodTools(m);
     const sub = $('#mood-card .sub'); if (sub) sub.textContent = moodSub(m);
     const sg = v => (v == null ? '—' : '<span class="' + dir(v) + '">' + pct(v, 2) + '</span>');
     const dlt = (a, b, unit) => (a == null || b == null ? '' : ' <span class="muted">较前日 ' + (a - b > 0 ? '+' : '') + (Math.round((a - b) * 10) / 10) + (unit || '') + '</span>');
@@ -1693,7 +1726,6 @@
 
   document.addEventListener('input', e => { if (e.target.id === 'pk-q') { state.pkQ = e.target.value; drawPkRes(); } });
   document.addEventListener('change', e => {
-    if (e.target.id === 'mood-day') setMoodDay(e.target.value);
     if (e.target.id === 'bt-cyc') selCyc(+e.target.value);
     if ((e.target.id === 'idx-from' || e.target.id === 'idx-to') && e.target.value) {
       state[e.target.id === 'idx-from' ? 'idxFrom' : 'idxTo'] = e.target.value;
@@ -1703,6 +1735,12 @@
   });
   document.addEventListener('click', e => {
     const t = e.target;
+    if (state.mdOpen && !t.closest('.mood-day')) { state.mdOpen = false; drawMoodTools(); }
+    if (t.closest('[data-mdopen]')) { state.mdOpen = !state.mdOpen; state.mdMon = ''; drawMoodTools(); return; }
+    const mdm = t.closest('[data-mdmon]');
+    if (mdm) { const [y, mo] = state.mdMon.split('-').map(Number), x = new Date(Date.UTC(y, mo - 1 + +mdm.dataset.mdmon, 1)); state.mdMon = x.toISOString().slice(0, 7); drawMoodTools(); return; }
+    const mdp = t.closest('[data-mdpick]');
+    if (mdp) { setMoodDay(mdp.dataset.mdpick); return; }
     const gmx = t.closest('[data-gomx]');
     if (gmx) { const [co, id] = gmx.dataset.gomx.split('|'); goMarket(co, id); return; }
     const cpk = t.closest('[data-calpick]');
@@ -1803,7 +1841,10 @@
       }).catch(() => { watch.msg = '导入失败：文件格式不对'; drawWatch(); });
     }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'watch-q') addWatch(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'watch-q') addWatch();
+    if (e.key === 'Escape' && state.mdOpen) { state.mdOpen = false; drawMoodTools(); const b = $('[data-mdopen]'); if (b) b.focus(); }
+  });
   loadNotes();
 
   /* ───────────── 刷新与盘中实时 ─────────────
