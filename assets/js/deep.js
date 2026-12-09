@@ -435,7 +435,7 @@ window.PAI_DEEP = function (api) {
   function render(el) {
     root = el;
     loadCached();
-    el.innerHTML = pageHead('05', '深度分析', '把看板数据交给大模型，生成一份公司或事件的深度分析', '模型先查询看板里的估值、财务、业务纯度、指数和事件数据，再按估值、财报、收入兑现、行业景气、催化与风险五个维度组织；只整理事实，不给买卖建议。') +
+    el.innerHTML = pageHead('04', '深度分析', '把看板数据交给大模型，生成一份公司或事件的深度分析', '模型先查询看板里的估值、财务、业务纯度、指数和事件数据，再按估值、财报、收入兑现、行业景气、催化与风险五个维度组织；只整理事实，不给买卖建议。') +
       '<div class="grid">' +
       card({ no: '5.1', title: '分析对象', sub: '公司深度分析：这家公司在物理AI产业中的位置与基本面；事件反应分析：某只标的对某次事件的反应及驱动', body: '<div id="dp-pick"></div><div id="dp-out" class="dp-out" aria-live="polite"></div>' }) +
       card({ no: '5.2', title: '接口设置', sub: '默认用团队接口，不用填密钥；连不上时可改用自己的 API key', body: '<div id="dp-cfg"></div>' }) +

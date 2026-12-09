@@ -42,7 +42,7 @@
     cell: null, techCo: (L.tech && L.tech.companies[0] && L.tech.companies[0].co) || '', techWin: '1D', techProd: null
   };
   const sorts = { fin: { k: 'rev', d: -1 }, pool: { k: 'ord', d: 1 } };
-  let RUBRIC = '';      /* 模型评判标准：在技术演进页生成，放到“方法与来源”页 */
+  let RUBRIC = '';      /* 模型评判标准：在产业链与技术演进页生成，放到“方法与来源”页 */
   const on = {};        /* 分段按钮回调 */
   const redraw = {};    /* 表格排序回调 */
 
@@ -896,8 +896,8 @@
   on.newsRegion = on.newsTag = on.newsDays = () => { state.newsMore = false; drawNews(); };
   on.calRegion = on.calGrade = drawCal;
 
-  /* ───────────── 1 技术演进 ───────────── */
-  function renderTech(el) {
+  /* ───────────── 3 产业链与技术演进：技术部分（3.2–3.5） ───────────── */
+  function techPart() {
     const maxCons = Math.max.apply(null, D.products.map(p => p.cons || 0));
     const prodTbl = table([
       { k: 'n', t: '产品', cls: 'strong' }, { k: 'org', t: '机构', cls: 'nowrap' }, { k: 't', t: '发布', cls: 'tnum nowrap muted' },
@@ -914,7 +914,7 @@
       '<li>每个分数带验证状态：已交叉验证、单一来源、来源冲突。没有证据的格子不打分。</li>' +
       '<li>2 分和 4 分取相邻两档之间。可交互性和商业化程度两个轴按可观察的事实分档，例如是否量产装车、是否公开订阅。</li></ul>';
 
-    /* 限制与指标的对应：能用 4.3 的哪条曲线观察 */
+    /* 限制与指标的对应：能用 3.4 的哪条曲线观察 */
     const vidExtra = '<details class="fr-more"><summary>全部产品参数（' + D.products.length + ' 款）</summary>' + prodTbl + '</details>';
     const FORMS = [
       { title: '世界模型', sub: '可交互的视频世界模型：画面能保持一致多久、每秒能跑多少帧', fm: ['fm-cons', 'fm-fps'], extra: vidExtra,
@@ -930,35 +930,35 @@
         '<div class="fr-grid" style="--n:' + ps.length + '">' + ps.map(f => f.html).join('') + '</div>' + (F.extra || '') + '</section>'; };
 
     const T = L.tech;
-    el.innerHTML = pageHead('04', '技术演进', '大厂怎么走技术路线、怎么做产品、影响产业链哪一环', '先逐家看重点公司的产品、事件和产业链影响；再看主要技术路线谁在做，以及世界模型、自动驾驶、人形机器人三大形态的能力前沿；最后是重点公司以外的行业节点。') +
-      '<div class="grid">' +
-      (T ? card({ no: '4.1', id: 'tc-card', title: '公司技术链', sub: '上面是这家公司的产品，下面是它的事件和市场反应，最后是对产业链的影响',
+    const html =
+      (T ? card({ no: '3.2', id: 'tc-card', title: '公司技术链', sub: '上面是这家公司的产品，下面是它的事件和市场反应，最后是对产业链的影响',
           tools: seg('techCo', T.companies.map(c => c.co), state.techCo, '公司'), body: '<div id="tc-detail"></div>', demo: 'live',
           src: '公司发布材料与论文（每个节点附出处）；市场反应来自 2.1；产业链影响由事件回溯计算',
           method: '节点来自三部分：人工整理的技术节点（pipeline/techchain.json，每条附出处，未能核实的不写）、事件库里该公司的事件（日期相差 3 天以内视为同一节点）、催化日历里尚未发生的事件。事件库包括每日自动扫描收录的新事件。“产业链影响”不靠人工指定相关股票：取这家公司全部事件（含未通过筛选的），计算 A 股候选池各产业链环节成分的平均超额收益，看它的发布主要传导到哪一环；样本只含做事件回溯的成分（核心指数成分和研报点名的公司）。“市场概念板块”取同花顺概念指数，相对中证全指的超额，只代表市场炒作口径。合作方只收有公开出处的。' }) : '') +
-      card({ no: '4.2', title: '路线格局', sub: '主要技术路线谁在做：重点公司深色为主力、浅色为布局，点击看 4.1；其他机构只收 2025 年 12 月以后发布或更新的模型', body: '<div id="rm-map"></div>', manual: D.asOf,
+      card({ no: '3.3', title: '路线格局', sub: '主要技术路线谁在做：重点公司深色为主力、浅色为布局，点击看 3.2；其他机构只收 2025 年 12 月以后发布或更新的模型', body: '<div id="rm-map"></div>', manual: D.asOf,
         src: '《世界模型信息搜集》表 3、各公司发布材料、研究笔记', method: '只列主要路线：按“预测什么”划分的世界模型路线中，物理仿真和语言 / 环境两条目前样本很少，不展示。标“相邻”的三条不是世界模型，但重点公司在做、事件库里也有对应事件。重点公司的路线判断来自 pipeline/techchain.json。其他机构来自人工整理的模型版图，属于重点公司的模型不重复列出；路线带 * 的不在《世界模型信息搜集》表 3 中，为初步归类，待核对。' }) +
-      card({ no: '4.3', title: '能力前沿', sub: '选一个形态，看它的当前前沿和两个硬指标', tools: seg('frForm', FORMS.map(F => F.title), state.frForm, '形态'), body: '<div id="front"></div>', manual: D.asOf,
+      card({ no: '3.4', title: '能力前沿', sub: '选一个形态，看它的当前前沿和两个硬指标', tools: seg('frForm', FORMS.map(F => F.title), state.frForm, '形态'), body: '<div id="front"></div>', manual: D.asOf,
         src: FORMS.map(F => F.title + '：' + F.src).join('；'),
         method: '各形态衡量能力的口径不同，分开画。只画打开核对过出处的数字，口径冲突的在图下说明；悬停数据点看具体来源。实心点表示刷新了当时的纪录。' }) +
-      card({ no: '4.4', title: '行业关键节点', sub: '重点公司的节点已在 4.1，这里是其他机构与学术界的里程碑，按时间倒序', tools: seg('tlLane', ['全部', '学术', '产品', '资本'], state.tlLane, '类别'),
-        body: '<div id="ktl"></div>', manual: D.asOf, src: '公开论文、产品发布与产业事件' }) +
-      '</div>';
-    if (T) drawTechCo();
-    drawRouteMap();
-    FRONT = { forms: FORMS, sec: formSec };
-    drawFront();
-    drawKtl();
+      card({ no: '3.5', title: '行业关键节点', sub: '重点公司的节点已在 3.2，这里是其他机构与学术界的里程碑，按时间倒序', tools: seg('tlLane', ['全部', '学术', '产品', '资本'], state.tlLane, '类别'),
+        body: '<div id="ktl"></div>', manual: D.asOf, src: '公开论文、产品发布与产业事件' });
+    return { html, init: () => {
+      if (T) drawTechCo();
+      drawRouteMap();
+      FRONT = { forms: FORMS, sec: formSec };
+      drawFront();
+      drawKtl();
+    } };
   }
 
-  /* ───── 技术路线（4.2） ───── */
+  /* ───── 技术路线（3.3） ───── */
   /* 六条世界模型路线 + 重点公司在做的相邻路线 */
   function techRoutes() {
     const adj = (L.tech ? L.tech.routes : []).filter(r => !D.routes.some(x => x.name === r.k));
     return D.routes.map(r => ({ k: r.name, d: '预测' + r.target, note: r.note, sys: r.sys, adj: false }))
       .concat(adj.map(r => ({ k: r.k, d: r.d, note: '', sys: [], adj: true })));
   }
-  /* 重点公司的名称片段，用来把它们从版图和时间线里剔除（已在 4.1 展示） */
+  /* 重点公司的名称片段，用来把它们从版图和时间线里剔除（已在 3.2 展示） */
   let FOCUS_TOK = null;
   function focusTok() {
     if (FOCUS_TOK) return FOCUS_TOK;
@@ -1091,11 +1091,11 @@
     $('#ktl').innerHTML = (years.length ? '<div class="ktl">' + years.map(g => '<section><h4>' + g.y + '</h4><ol>' + g.xs.map(e =>
       '<li><span class="ktl-t">' + esc(String(e.t).slice(5) || '—') + '</span><span class="tag' + (e.lane === '资本' ? ' tag--now' : e.lane === '产品' ? ' tag--blue' : '') + '">' + esc(e.lane) + '</span><div><b>' + esc(e.name) + '</b><p>' + esc(e.desc) + '</p></div></li>').join('') + '</ol></section>').join('') + '</div>'
       : '<p class="note">这一类没有重点公司以外的节点。</p>') +
-      '<p class="note">另有 ' + cut + ' 个重点公司的节点（Genie、Sora、Cosmos、V-JEPA、Waymo 等）放在 4.1。</p>';
+      '<p class="note">另有 ' + cut + ' 个重点公司的节点（Genie、Sora、Cosmos、V-JEPA、Waymo 等）放在 3.2。</p>';
   }
 
 
-  /* ───── 公司技术链（4.1） ───── */
+  /* ───── 公司技术链（3.2） ───── */
   const tcType = n => n.type || (n.route ? '模型发布' : '产品发布');
   const tcCo = () => L.tech.companies.find(c => c.co === state.techCo) || L.tech.companies[0];
   const tcToday = () => L.asOf || new Date().toISOString().slice(0, 10);
@@ -1203,17 +1203,19 @@
     if (done.market) { ['evCo', 'evType', 'evGrade', 'evOrigin'].forEach(g => $$('[data-seg="' + g + '"] .seg-b').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === state[g]))); drawMatrix(); drawCell(); }
   }
 
-  /* ───────────── 2 企业与产业链 ───────────── */
+  /* ───────────── 3 产业链与技术演进（原“企业与产业链”和“技术演进”两页合并） ───────────── */
   function renderChain(el) {
-    el.innerHTML = pageHead('03', '企业与产业链', '产业链上有哪些公司、谁在真做', '先看产业链六个环节：各有多少标的、最近涨跌、重点公司布局在哪；再在标的池里按环节、市场和分层筛选。') +
-      '<div class="grid">' +
-      card({ no: '3.1', title: '产业链地图', sub: '六个环节的标的数量、A 股成分近期表现、代表标的和重点公司布局；点环节名筛选下方标的池', body: '<div class="chain" id="chain-flow"></div>', demo: 'live',
+    const head = pageHead('03', '产业链与技术演进', '产业链上有哪些公司、大厂怎么走技术路线', '先看产业链六个环节和重点公司布局，再逐家看重点公司的产品、事件和对产业链的影响；然后是主要技术路线、三大形态的能力前沿和行业节点；最后在标的池里按环节、市场和分层筛选。');
+    const map =
+      card({ no: '3.1', title: '产业链地图', sub: '六个环节的标的数量、A 股成分近期表现、代表标的和重点公司布局；点环节名筛选页面最下方的标的池', body: '<div class="chain" id="chain-flow"></div>', demo: 'live',
         src: '券商研报的产业链梳理；涨跌来自新浪财经；重点公司布局来自公司发布材料（pipeline/techchain.json）',
-        method: '核心成分数按标的池统计（三个市场合计）。近 1 月和年初至今为该环节 A 股成分（核心指数和观察池）涨跌幅的简单平均。重点公司布局只写公开可查的，悬停看具体内容，点击看 04 页的技术链。' }) +
-      card({ no: '3.2', id: 'stocks-card', title: '标的池', sub: '默认只看核心指数成分；悬停分层看入选理由，点表头按涨跌排序',
-        body: '<div id="stocks"></div>', demo: 'live', src: '分析师整理的股票池' + (L.universe && L.universe.source ? '《' + L.universe.source.replace('.xlsx', '') + '》' : '') + '；涨跌来自新浪财经', method: '候选来源：' + (L.universe && L.universe.source ? '分析师整理的股票池 ' + L.universe.source + '' : ((L.universe && L.universe.official) || []).join('、') + '的成分和券商研报点名的公司') + '。核心指数成分是其中业务最纯、与世界模型、机器人或自动驾驶直接相关的公司（人工挑选，悬停分层看理由）。分层规则见总览“指数看板”。' }) +
-      '</div>';
-    drawChain(); drawStocks();
+        method: '核心成分数按标的池统计（三个市场合计）。近 1 月和年初至今为该环节 A 股成分（核心指数和观察池）涨跌幅的简单平均。重点公司布局只写公开可查的，悬停看具体内容，点击看下方 3.2 公司技术链。' });
+    const tp = techPart();
+    const pool =
+      card({ no: '3.6', id: 'stocks-card', title: '标的池', sub: '默认只看核心指数成分；悬停分层看入选理由，点表头按涨跌排序',
+        body: '<div id="stocks"></div>', demo: 'live', src: '分析师整理的股票池' + (L.universe && L.universe.source ? '《' + L.universe.source.replace('.xlsx', '') + '》' : '') + '；涨跌来自新浪财经', method: '候选来源：' + (L.universe && L.universe.source ? '分析师整理的股票池 ' + L.universe.source + '' : ((L.universe && L.universe.official) || []).join('、') + '的成分和券商研报点名的公司') + '。核心指数成分是其中业务最纯、与世界模型、机器人或自动驾驶直接相关的公司（人工挑选，悬停分层看理由）。分层规则见总览“指数看板”。' });
+    el.innerHTML = head + '<div class="grid">' + map + tp.html + pool + '</div>';
+    drawChain(); drawStocks(); tp.init();
   }
   function drawChain() {
     const cos = L.tech ? L.tech.companies : [];
@@ -1773,8 +1775,8 @@
 
   /* ───────────── 方法与来源（仅内网） ─────────────
    * 会议要求前端不展示计算依据、来源和超链接，相关内容集中到这一页，供内部查询和回溯 */
-  const ORDER = ['overview', 'capital', 'market', 'chain', 'tech'];
-  const NAMES = { overview: '总览', capital: '基本面与资本化', market: '事件与市场', chain: '企业与产业链', tech: '技术演进', deep: '深度分析', method: '方法与来源' };
+  const ORDER = ['overview', 'capital', 'market', 'chain'];
+  const NAMES = { overview: '总览', capital: '基本面与资本化', market: '事件与市场', chain: '产业链与技术演进', deep: '深度分析', method: '方法与来源' };
   function renderMethod(el) {
     ORDER.forEach(n => { if (!done[n]) { curPage = n; pages[n]($('.page[data-page="' + n + '"]')); done[n] = true; } });
     curPage = 'method';
@@ -1826,7 +1828,7 @@
       })() }) +
       card({ title: '事件筛选', sub: '多维度判断事件是否对股价有实际影响；未通过的不进入事件矩阵和汇总', body: screenTbl + evSrc }) +
       (L.scan ? card({ title: '事件自动扫描', sub: '规则与最近一次运行', body: '<p class="lead-note">' + esc(L.scan.rule) + '</p>' + (L.scan.log ? '<p class="note">最近一次：' + esc(JSON.stringify(L.scan.log)) + '</p>' : '') }) : '') +
-      card({ title: '模型评判标准', sub: '技术演进页的模型评分按这套标准逐项核对证据后再展示', body: RUBRIC }) +
+      card({ title: '模型评判标准', sub: '产业链与技术演进页的模型评分按这套标准逐项核对证据后再展示', body: RUBRIC }) +
       card({ title: '标的入选依据', sub: '每只标的对应的研报分类和出处', body: poolTbl }) +
       card({ title: '新闻入选记录', sub: '近 7 天全部入选新闻，含原文链接', body: newsTbl }) +
       card({ title: '估值口径', body: valTbl }) +
@@ -1840,10 +1842,11 @@
   }
 
   /* ───────────── 路由与事件 ───────────── */
-  const pages = { overview: renderOverview, tech: renderTech, chain: renderChain, market: renderMarket, capital: renderCapital, method: renderMethod };
+  const pages = { overview: renderOverview, chain: renderChain, market: renderMarket, capital: renderCapital, method: renderMethod };
   if (DEEP) pages.deep = DEEP.render;
   const done = {};
   function show(name) {
+    if (name === 'tech') { location.replace('#chain'); return; }   /* 技术演进已并入产业链页 */
     if (!pages[name] || (name === 'method' && !INTERNAL)) name = 'overview';
     $$('.page').forEach(p => { p.hidden = p.dataset.page !== name; });
     $$('.tab').forEach(t => { if (t.dataset.tab === name) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
@@ -1901,7 +1904,7 @@
     const tp = t.closest('[data-tc-prod]');
     if (tp) { const l = tp.dataset.tcProd; state.techProd = l && state.techProd !== l ? l : null; drawTechCo(); return; }
     const gt = t.closest('[data-go-tech]');
-    if (gt) { const co = gt.dataset.goTech; state.techCo = co; state.techProd = null; if (location.hash !== '#tech') location.hash = 'tech'; if (done.tech) showTechCo(co); const tc = $('#tc-card'); if (tc && done.tech) tc.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); return; }
+    if (gt) { const co = gt.dataset.goTech; state.techCo = co; state.techProd = null; if (location.hash !== '#chain') location.hash = 'chain'; if (done.chain) showTechCo(co); const tc = $('#tc-card'); if (tc && done.chain) tc.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); return; }
     const mc = t.closest('.mx-c');
     if (mc) {
       state.cell = { e: mc.dataset.e, s: /^\d+$/.test(mc.dataset.s) ? +mc.dataset.s : mc.dataset.s };
@@ -1947,7 +1950,7 @@
     const tg = t.closest('[data-toggle="picker"]');
     if (tg) { state.picker = !state.picker; drawPicker(); return; }
     const cc = t.closest('[data-layer]');
-    if (cc) { state.layer = state.layer === cc.dataset.layer ? '全部' : cc.dataset.layer; drawChain(); drawStocks(); return; }
+    if (cc) { state.layer = state.layer === cc.dataset.layer ? '全部' : cc.dataset.layer; drawChain(); drawStocks(); const sc = $('#stocks-card'); if (sc && state.layer !== '全部') sc.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); return; }
     const more = t.closest('[data-more]');
     if (more) {
       const k = more.dataset.more;
@@ -2143,6 +2146,7 @@
     const vis = visiblePage();
     ['overview', 'chain', 'market'].forEach(n => {
       if (n !== vis) { done[n] = false; return; }
+      if (n === 'chain') { drawChain(); drawStocks(); return; }
       const y = window.scrollY;
       curPage = n; REG[n] = []; pages[n]($('.page[data-page="' + n + '"]'));
       window.scrollTo(0, y);
