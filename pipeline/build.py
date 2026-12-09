@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import inspect
+import bisect
 import json
 import os
 import pathlib
@@ -1165,66 +1166,88 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
     today, yday = series[-1], series[-2] if len(series) > 1 else {}
     i = len(dates) - 1
 
-    # 连板天梯：今天每个高度的涨停股；每层附“昨天下面一层几只接上了”
-    Z5 = U.iloc[max(0, i - 4): i + 1].sum()   # 近 5 个交易日（含今天）的涨停次数
-    ladder = {}
-    for sid in U.columns[U.iloc[i]]:
-        h = int(S.iloc[i][sid])
-        p = meta[sid]
-        ladder.setdefault(h, []).append({"n": p["n"], "c": p["c"], "tier": p.get("tier"), "l": p.get("l"), "z5": int(Z5[sid])})
-    lad = []
-    for h in sorted(ladder, reverse=True):
-        prev_n = int(((S.iloc[i - 1] == h - 1) & U.iloc[i - 1]).sum()) if h > 1 else None   # 昨天 h-1 板的家数
-        lad.append({"h": h, "names": ladder[h], "from": prev_n})
-    broke = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "chg": r1(float(C.iloc[i][s]) * 100, 2)}
-             for s in U.columns[T.iloc[i] & ~U.iloc[i]]]
-    dts = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier")} for s in U.columns[D.iloc[i]]]
-    # 趋势股：近 5 日涨停 ≥2 次、今天没有涨停
-    trend = sorted([{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "z5": int(Z5[s]),
-                     "chg": r1(float(C.iloc[i][s]) * 100, 2) if pd.notna(C.iloc[i][s]) else None}
-                    for s in U.columns[(Z5 >= 2) & ~U.iloc[i]]], key=lambda x: (-x["z5"], -(x["chg"] or -99)))
+    def snap(i: int) -> dict:
+        """第 i 个交易日的盘面细节：连板天梯、炸板、跌停、趋势股、板块强弱、主题指数、近 5 日相对大盘、涨跌幅榜。"""
+        # 连板天梯：今天每个高度的涨停股；每层附“昨天下面一层几只接上了”
+        Z5 = U.iloc[max(0, i - 4): i + 1].sum()   # 近 5 个交易日（含今天）的涨停次数
+        ladder = {}
+        for sid in U.columns[U.iloc[i]]:
+            h = int(S.iloc[i][sid])
+            p = meta[sid]
+            ladder.setdefault(h, []).append({"n": p["n"], "c": p["c"], "tier": p.get("tier"), "l": p.get("l"), "z5": int(Z5[sid])})
+        lad = []
+        for h in sorted(ladder, reverse=True):
+            prev_n = int(((S.iloc[i - 1] == h - 1) & U.iloc[i - 1]).sum()) if h > 1 else None   # 昨天 h-1 板的家数
+            lad.append({"h": h, "names": ladder[h], "from": prev_n})
+        broke = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "chg": r1(float(C.iloc[i][s]) * 100, 2)}
+                 for s in U.columns[T.iloc[i] & ~U.iloc[i]]]
+        dts = [{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier")} for s in U.columns[D.iloc[i]]]
+        # 趋势股：近 5 日涨停 ≥2 次、今天没有涨停
+        trend = sorted([{"n": meta[s]["n"], "c": meta[s]["c"], "tier": meta[s].get("tier"), "z5": int(Z5[s]),
+                         "chg": r1(float(C.iloc[i][s]) * 100, 2) if pd.notna(C.iloc[i][s]) else None}
+                        for s in U.columns[(Z5 >= 2) & ~U.iloc[i]]], key=lambda x: (-x["z5"], -(x["chg"] or -99)))
 
-    # 板块强弱：产业链六个环节当日等权涨跌、上涨占比、涨停数、近 5 日涨跌
-    c5 = (1 + C.iloc[-5:].fillna(0)).prod() - 1
-    layers, la20 = [], {}
-    for lname in ["算力", "数据", "仿真", "传感器", "本体", "应用"]:
-        ids = [s for s in C.columns if meta[s].get("l") == lname and pd.notna(C.iloc[i][s])]
-        if not ids:
-            continue
-        cc = C.iloc[i][ids]
-        best = cc.idxmax()
-        la = A[[x for x in ids if x in A]].where(C[[x for x in ids if x in A]].notna()).sum(axis=1) / 1e8
-        lpast = la.iloc[max(0, i - 20):i]
-        la20[lname] = r1(float(la.iloc[max(0, i - 19): i + 1].mean()), 1)   # 盘中实时：下一交易日的“前 20 日均值”
-        layers.append({"l": lname, "n": len(ids), "avg": r1(float(cc.mean()) * 100, 2), "up": r1(float((cc > 0).mean()) * 100, 0),
-                       "amt": r1(float(la.iloc[i]), 1), "amtR": r1(float(la.iloc[i] / lpast.mean()), 2) if len(lpast) >= 10 and lpast.mean() > 0 else None,
-                       "zt": int(U.iloc[i][ids].sum()), "d5": r1(float(c5[ids].mean()) * 100, 2),
-                       "lead": {"n": meta[best]["n"], "chg": r1(float(cc[best]) * 100, 2)}})
-    layers.sort(key=lambda x: -(x["avg"] or -99))
-    themes = []
-    for b in board:
-        if b.get("market") == "A股" and b.get("series"):
-            sr = [v for v in b["series"] if v is not None]
-            themes.append({"t": b["theme"], "day": b.get("day"), "d5": r1((sr[-1] / sr[-6] - 1) * 100, 2) if len(sr) > 5 else None})
-    # 近 5 日：候选池等权（各股 5 日涨跌的平均）对中证全指
-    rel5 = None
-    if BR is not None and BR.iloc[-5:].notna().all():
-        p5 = float(c5[C.iloc[-5:].notna().all()].mean()) * 100
-        b5 = float((1 + BR.iloc[-5:]).prod() - 1) * 100
-        rel5 = {"pool": r1(p5, 2), "bench": r1(b5, 2), "rel": r1(p5 - b5, 2)}
-    # 今日涨跌幅榜：涨幅、跌幅各前 5，附量比（今日成交量 ÷ 前 5 日均量）
-    ci = C.iloc[i].dropna()
-    def mover(sid: str) -> dict:
-        p = meta[sid]
-        vr = None
-        if sid in V:
-            pv = V[sid].iloc[max(0, i - 5):i].mean()
-            vr = r1(float(V[sid].iloc[i] / pv), 2) if pd.notna(pv) and pv > 0 and pd.notna(V[sid].iloc[i]) else None
-        return {"n": p["n"], "c": p["c"], "l": p.get("l"), "tier": p.get("tier"), "chg": r1(float(ci[sid]) * 100, 2), "vr": vr,
-                "amt": r1(float(A[sid].iloc[i]) / 1e8, 2) if sid in A and pd.notna(A[sid].iloc[i]) and A[sid].iloc[i] >= 1e6 else None,   # 不足 100 万多为成交量单位异常（北交所），不显示
-                "zt": bool(U.iloc[i][sid]), "zb": bool(T.iloc[i][sid] and not U.iloc[i][sid])}
-    srt = ci.sort_values()
-    movers = {"up": [mover(x) for x in srt.index[::-1][:5]], "down": [mover(x) for x in srt.index[:5]]}
+        # 板块强弱：产业链六个环节当日等权涨跌、上涨占比、涨停数、近 5 日涨跌
+        w5 = slice(max(0, i - 4), i + 1)
+        c5 = (1 + C.iloc[w5].fillna(0)).prod() - 1
+        layers, la20 = [], {}
+        for lname in ["算力", "数据", "仿真", "传感器", "本体", "应用"]:
+            ids = [s for s in C.columns if meta[s].get("l") == lname and pd.notna(C.iloc[i][s])]
+            if not ids:
+                continue
+            cc = C.iloc[i][ids]
+            best = cc.idxmax()
+            la = A[[x for x in ids if x in A]].where(C[[x for x in ids if x in A]].notna()).sum(axis=1) / 1e8
+            lpast = la.iloc[max(0, i - 20):i]
+            la20[lname] = r1(float(la.iloc[max(0, i - 19): i + 1].mean()), 1)   # 盘中实时：下一交易日的“前 20 日均值”
+            layers.append({"l": lname, "n": len(ids), "avg": r1(float(cc.mean()) * 100, 2), "up": r1(float((cc > 0).mean()) * 100, 0),
+                           "amt": r1(float(la.iloc[i]), 1), "amtR": r1(float(la.iloc[i] / lpast.mean()), 2) if len(lpast) >= 10 and lpast.mean() > 0 else None,
+                           "zt": int(U.iloc[i][ids].sum()), "d5": r1(float(c5[ids].mean()) * 100, 2),
+                           "lead": {"n": meta[best]["n"], "chg": r1(float(cc[best]) * 100, 2)}})
+        layers.sort(key=lambda x: -(x["avg"] or -99))
+        themes = []
+        for b in board:
+            if b.get("market") == "A股" and b.get("series") and b.get("dates"):
+                k = bisect.bisect_right(b["dates"], dates[i]) - 1   # 该指数在第 i 天（或之前最近一天）的位置
+                sr = b["series"]
+                ok_ = lambda a: 0 <= a <= k and sr[a] is not None and sr[k] is not None
+                themes.append({"t": b["theme"], "day": r1((sr[k] / sr[k - 1] - 1) * 100, 2) if ok_(k - 1) else None,
+                               "d5": r1((sr[k] / sr[k - 5] - 1) * 100, 2) if ok_(k - 5) else None})
+        # 近 5 日：候选池等权（各股 5 日涨跌的平均）对中证全指
+        rel5 = None
+        if BR is not None and i >= 4 and BR.iloc[w5].notna().all():
+            p5 = float(c5[C.iloc[w5].notna().all()].mean()) * 100
+            b5 = float((1 + BR.iloc[w5]).prod() - 1) * 100
+            rel5 = {"pool": r1(p5, 2), "bench": r1(b5, 2), "rel": r1(p5 - b5, 2)}
+        # 今日涨跌幅榜：涨幅、跌幅各前 5，附量比（今日成交量 ÷ 前 5 日均量）
+        ci = C.iloc[i].dropna()
+        def mover(sid: str) -> dict:
+            p = meta[sid]
+            vr = None
+            if sid in V:
+                pv = V[sid].iloc[max(0, i - 5):i].mean()
+                vr = r1(float(V[sid].iloc[i] / pv), 2) if pd.notna(pv) and pv > 0 and pd.notna(V[sid].iloc[i]) else None
+            return {"n": p["n"], "c": p["c"], "l": p.get("l"), "tier": p.get("tier"), "chg": r1(float(ci[sid]) * 100, 2), "vr": vr,
+                    "amt": r1(float(A[sid].iloc[i]) / 1e8, 2) if sid in A and pd.notna(A[sid].iloc[i]) and A[sid].iloc[i] >= 1e6 else None,   # 不足 100 万多为成交量单位异常（北交所），不显示
+                    "zt": bool(U.iloc[i][sid]), "zb": bool(T.iloc[i][sid] and not U.iloc[i][sid])}
+        srt = ci.sort_values()
+        movers = {"up": [mover(x) for x in srt.index[::-1][:5]], "down": [mover(x) for x in srt.index[:5]]}
+        return {"ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "la20": la20, "themes": themes, "rel5": rel5, "movers": movers}
+
+    i = len(dates) - 1
+    cur = snap(i)
+    lad, broke, dts, trend, layers, la20, themes, rel5, movers = (cur[k] for k in ("ladder", "broke", "down", "trend", "layers", "la20", "themes", "rel5", "movers"))
+    # 交易日回看：近 show 个交易日（不含最新一天）每天的完整盘面
+    days = {}
+    for j in range(max(0, len(series) - show), len(series) - 1):
+        o, ii = series[j], dates.index(series[j]["d"])
+        x = snap(ii)
+        x.pop("la20")
+        yo = series[j - 1] if j > 0 else (hist[len(hist) - len(series) + j - 1] if len(hist) > len(series) - j else {})
+        w20 = [h for h in hist[: len(hist) - len(series) + j + 1][-20:] if h.get("seal") is not None]
+        days[o["d"]] = dict(x, today=o, yday={k: yo.get(k) for k in ("zt", "zb", "dt", "seal", "height", "upRatio", "score", "label", "promoAll")},
+                              seal20=r1(sum(h["seal"] for h in w20) / len(w20), 0) if w20 else None)
+
     tiers = [meta[s].get("tier") for s in C.columns]
     # 盘中实时（前端用腾讯实时价格按同一口径算“今天”）需要的、截至最近收盘日的状态：
     # base[代码] = [连板数, 近 4 日涨停次数, 近 5 日均量（股）, 近 4 日累计涨跌, 上市不足 5 日]
@@ -1244,7 +1267,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg", "amt", "amtR", "rel")} | {"me": (o.get("me") or {}).get("med")} for o in series],
             "rel5": rel5, "movers": movers,
             "seal20": r1(sum(o["seal"] for o in series if o.get("seal") is not None) / max(1, sum(o.get("seal") is not None for o in series)), 0),
-            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE, "rt": rt}
+            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE, "rt": rt, "days": days}
 
 
 MOVE_TYPES = ["封涨停板", "打开涨停板", "火箭发射", "大笔买入", "高台跳水", "大笔卖出", "封跌停板"]
@@ -1305,6 +1328,19 @@ def tape_extras(tape: dict, pool: list[dict]) -> dict:
         for x in tape["movers"][side]:
             if x.get("zt"):
                 x["why"] = reasons.get(x["c"]) or ""
+    # 交易日回看：往日的涨停原因只用已缓存的结果，不额外调用 iFinD
+    for d_, day_ in (tape.get("days") or {}).items():
+        f_ = CACHE / "ifind" / f"ztr_{d_}.json"
+        if not f_.exists():
+            continue
+        rs_ = json.loads(f_.read_text(encoding="utf-8"))
+        for r in day_["ladder"]:
+            for x in r["names"]:
+                x["why"] = rs_.get(x["c"]) or ""
+        for side in ("up", "down"):
+            for x in day_["movers"][side]:
+                if x.get("zt"):
+                    x["why"] = rs_.get(x["c"]) or ""
 
     # 3. 东财盘口异动：只反映最近一个交易日；交易时间内运行时数据不完整，跳过
     now = dt.datetime.now()

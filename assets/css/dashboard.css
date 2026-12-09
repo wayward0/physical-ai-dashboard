@@ -633,3 +633,20 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .btn-rt.is-new:hover { background: var(--navy); }
 @media (prefers-reduced-motion: no-preference) { .rt-dot { animation: rtPulse 2s ease-in-out infinite; } }
 @keyframes rtPulse { 50% { box-shadow: 0 0 0 5px rgba(197, 48, 43, .05); } }
+
+/* 日期筛选 */
+.mood-tools { align-items: center; }
+.mood-day { display: inline-flex; align-items: center; gap: 4px; }
+.mood-day .dp-sel { width: auto; }
+.mday-b { width: 32px; padding: 0; font-size: 16px; line-height: 1; }
+.mday-b:disabled { opacity: .35; cursor: default; }
+.idx-tools { align-items: center; }
+#idx-custom { display: inline-flex; align-items: center; gap: 6px; }
+#idx-custom:empty { display: none; }
+#idx-custom .dp-sel { width: 140px; }
+.bd-v span small { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+@media (max-width: 760px) {
+  .card-h { flex-wrap: wrap; }
+  .card-h > div:first-child { flex: 1 1 220px; }
+  .card-h .tools { justify-content: flex-start; }
+}
