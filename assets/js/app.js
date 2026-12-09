@@ -429,6 +429,13 @@
     const pk = ext(c.ka, c.kb, 1);
     return { pk, tr: ext(c.ka, Math.max(c.ka, Math.min(c.ka + 5, pk)), -1) };
   }
+  function btDayLine(k) {
+    const B = L.moodbt, it = (l, v) => '<span><span class="muted">' + l + '</span> ' + v + '</span>';
+    const ix = k > 0 && B.ix[k] && B.ix[k - 1] ? (B.ix[k] / B.ix[k - 1] - 1) * 100 : null;
+    return '<div class="cal-day"><b>' + B.d[k] + '</b>' + phChip(btPh(k)) + it('情绪分', '<b>' + (B.s[k] == null ? '—' : B.s[k]) + '</b>') + it('涨停', B.zt[k]) + it('跌停', B.dt[k]) +
+      it('封板率', B.seal[k] == null ? '—' : B.seal[k] + '%') + it('晋级率', B.pr[k] == null ? '—' : B.pr[k] + '%') +
+      it('最高板', B.h[k] >= 2 ? B.h[k] + ' 板 ' + esc(B.top[k]) : B.h[k] ? '首板' : '—') + it('指数', ix == null ? '—' : '<span class="' + dir(ix) + '">' + pct(ix, 2) + '</span>') + '</div>';
+  }
   function btCycOf(all, k) { return all.find(c => k > c.ka && k <= c.kb) || all.find(c => k === c.ka) || null; }
   function selCyc(ka, k) {
     const v = btView(), c = v.all.find(x => x.ka === ka), WN = btWinN(), w = state.btWin || [Math.max(0, v.n - WN), v.n - 1];
@@ -479,11 +486,10 @@
         (dn.length >= 4 ? '<p class="mood-parts">退潮期最抗跌：' + dn.slice(0, 3).map(r => esc(co(r[0])[0]) + ' ' + pct(r[4], 1)).join('、') + '；跌得最多：' + dn.slice(-3).reverse().map(r => esc(co(r[0])[0]) + ' ' + pct(r[4], 1)).join('、') + '</p>' : '');
     }
     /* 4. 选轮次（‹ 下拉 ›）+ 本轮日历：一周一行（周一至周五），格子颜色 = 当天阶段，点格子看当天明细 */
-    const ixd = k => (k > 0 && B.ix[k] && B.ix[k - 1] ? (B.ix[k] / B.ix[k - 1] - 1) * 100 : null);
     const si = sel ? all.indexOf(sel) : -1;
     const pick = sel ? '<div class="cyc-pick"><button type="button" class="btn-deep" data-btstep="-1"' + (si > 0 ? '' : ' disabled') + ' aria-label="上一轮">‹</button>' +
       '<select id="bt-cyc" aria-label="选择轮次">' + all.map(c => '<option value="' + c.ka + '"' + (c === sel ? ' selected' : '') + '>第 ' + c.no + ' 轮　' + B.d[c.ka] + ' 至 ' + (c.ph ? '今' : B.d[c.kb].slice(5)) + '</option>').reverse().join('') + '</select>' +
-      '<button type="button" class="btn-deep" data-btstep="1"' + (si < all.length - 1 ? '' : ' disabled') + ' aria-label="下一轮">›</button></div>' : '';
+      '<button type="button" class="btn-deep" data-btstep="1"' + (si < all.length - 1 ? '' : ' disabled') + ' aria-label="下一轮">›</button><span class="muted">共 ' + (sel.kb - sel.ka + 1) + ' 个交易日</span></div>' : '';
     let cal = '', dayLine = '';
     if (sel) {
       const kd = state.btDay != null && state.btDay >= sel.ka && state.btDay <= sel.kb ? state.btDay : sel.kb;
@@ -508,13 +514,19 @@
         cur.setUTCDate(cur.getUTCDate() + 2);
         rowsC += r;
       }
-      cal = '<div class="cal">' + '一二三四五'.split('').map(x => '<div class="cal-wk">' + x + '</div>').join('') + rowsC + '</div>';
-      const k = kd, it = (l, v) => '<span><span class="muted">' + l + '</span> ' + v + '</span>';
-      dayLine = '<div class="cal-day"><b>' + B.d[k] + '</b>' + phChip(btPh(k)) + it('情绪分', '<b>' + (B.s[k] == null ? '—' : B.s[k]) + '</b>') + it('涨停', B.zt[k]) + it('跌停', B.dt[k]) +
-        it('封板率', B.seal[k] == null ? '—' : B.seal[k] + '%') + it('晋级率', B.pr[k] == null ? '—' : B.pr[k] + '%') +
-        it('最高板', B.h[k] >= 2 ? B.h[k] + ' 板 ' + esc(B.top[k]) : B.h[k] ? '首板' : '—') + it('指数', sg(ixd(k), 2)) + '</div>';
+      cal = '<div class="cal-box" id="cal-box"><div class="cal">' + '一二三四五'.split('').map(x => '<div class="cal-wk">' + x + '</div>').join('') + rowsC + '</div></div>';
+      dayLine = btDayLine(kd);
     }
+    const cb0 = $('#cal-box'), calKeep = cb0 && +cb0.dataset.ka === (sel ? sel.ka : -1) ? cb0.scrollTop : null;
     box.innerHTML = cmpRow + chart + pick + '<div class="cyc-grid"><div class="cyc-det">' + cal + dayLine + '</div><div class="cyc-det">' + det + '</div></div>' + (stT ? '<div class="cyc-st">' + stT + '</div>' : '');
+    const cb = $('#cal-box');
+    if (cb) {
+      cb.dataset.ka = sel.ka;
+      const grid = cb.closest('.cyc-grid'), left = grid.children[0], right = grid.children[1];
+      cb.style.maxHeight = matchMedia('(min-width: 1101px)').matches ? Math.max(280, right.offsetHeight - (left.offsetHeight - cb.offsetHeight)) + 'px' : '';
+      const on = cb.querySelector('.is-on');
+      cb.scrollTop = calKeep != null ? calKeep : on ? on.offsetTop - (cb.clientHeight - on.offsetHeight) / 2 : 0;
+    }
     if (state.btMode === '各轮对比') { drawBtOv(B, cyc, sel, co); return; }
     /* 主图：每天的情绪分（平滑曲线，线色 = 当天阶段）；每轮的波谷（绿点，本轮起点）和波峰（红点，本轮情绪最高的一天，标“第 N 轮”）；
        中位线 50、波峰均线、波谷均线。固定显示 BT_WIN 个交易日，左右拖动查看其他时间 */
@@ -1773,7 +1785,12 @@
   document.addEventListener('click', e => {
     const t = e.target;
     const bday = t.closest('[data-btday]');
-    if (bday) { state.btDay = +bday.dataset.btday; drawBt(); return; }
+    if (bday) {
+      state.btDay = +bday.dataset.btday;
+      document.querySelectorAll('.cal-c[data-btday]').forEach(x => { const on = x === bday; x.classList.toggle('is-on', on); x.setAttribute('aria-pressed', on); });
+      const dl = document.querySelector('.cal-day'); if (dl) dl.outerHTML = btDayLine(state.btDay);
+      return;
+    }
     const bstep = t.closest('[data-btstep]');
     if (bstep) { const v = btView(), c = v.all[v.all.indexOf(v.sel) + +bstep.dataset.btstep]; if (c) selCyc(c.ka); return; }
     const mdb = t.closest('[data-mday]');
