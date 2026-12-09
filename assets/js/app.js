@@ -625,9 +625,6 @@
         tools: '<div class="tools">' + seg('calRegion', ['全部', '国内', '海外'], state.calRegion, '地区') + seg('calGrade', ['全部', 'S/A'], state.calGrade, '级别') + '</div>',
         body: '<div id="cal" class="cc"></div>', demo: 'manual', src: '日程人工维护，“预计”为按往年惯例推算；往届和实际表现来自事件回溯',
         method: '倒计时按北京时间计算。往届表现：先找事件库里同名的往届事件（如 GTC 2025、GTC 2026），没有再找同一发起方的同类事件，列 A 股物理AI指数成分的次日平均超额；都没有时退回同类事件的整体统计。除人工维护的日程外，每日任务还会从新闻标题里用大模型抽取预告的未来日程（标“新闻自动识别，待核实”），并从 iFinD 取指数成分的年报预约披露日期；日程过去后若事件库里没有，自动转为待确认事件。相关标的：人工指定的优先；否则取往届事件（不足 2 次时用同一发起方的事件，含未通过筛选的）里次日平均超额最高的 3 只 A 股成分，至少 2 次事件才计。日期过去 14 天内放在“刚发生”，对照事件库里前后 3 天内的同一事件的实际反应。' }) +
-      (L.research && L.research.ok ? card({ title: '研报与公告', sub: '近 90 天；研报为主题研报，公告与调研为 A 股公司公告和调研纪要里提到主题的段落',
-        tools: '<div class="tools">' + seg('resDays', ['90天', '30天', '7天'], state.resDays, '时间') + seg('resTab', ['研报', '公告与调研'], state.resTab, '类型') + '</div>', body: '<ul class="news res" id="res"></ul><div class="more-row"><button type="button" class="btn-more" data-more="resMore"></button></div>',
-        demo: 'live', src: '同花顺问财（研报、上市公司公告检索）', method: L.research.rule }) : '') +
       card({ span: 6, title: '国内舆情', sub: '标的池内 A 股在两个社区的热度', body: '<div id="cn"></div>', demo: 'live', src: '东方财富股吧人气榜、雪球关注热度', method: '百度指数和微信指数没有免费接口，暂缺。' }) +
       card({ span: 6, title: '海外舆情', sub: 'Hacker News 上相关帖子的数量和近 30 天的高分帖子', body: '<div id="hn"></div>', demo: 'live', src: 'Hacker News（Algolia 搜索接口）' }) +
       card({ title: '指数看板', sub: '三个主题、四个市场；点击任意一格，下方显示该指数包含哪些公司、各自权重和走势',
@@ -640,6 +637,9 @@
         method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。周期切分：情绪分做 ' + L.moodbt.ema + ' 日指数平滑，平滑值升破 ' + L.moodbt.hi + ' 进入升温，此前的最低点为本轮起点；升温中的最高点为本轮高点；平滑值跌破 ' + L.moodbt.lo + ' 后开始寻找下一个低点，下一轮起点即本轮终点。最后一轮在下一次升温出现前，低点尚未确认，标“退潮中”或“升温中”。每天的阶段：平滑值从最近高点回落超过 8 分记为转弱、从最近低点回升超过 8 分记为转强；平滑值 ≤35 记冰点；转强时 35–50 为修复、50–62 为发酵、≥62 为高潮；转弱时 ≥50 为分歧、35–50 为退潮（档位越线 2 分才切换，避免来回跳）。阶段规则参考短线复盘的常见划分，是经验口径。图中红点（日历“峰”）为每轮原始情绪分最高的一天，绿点（日历“谷”）为本轮起点起 5 天内最低的一天；波峰均线、波谷均线为全部轮次红点、绿点的平均值。' +
           '涨停峰值为本轮单日涨停家数最多的一天；龙头为本轮连板最高的股票（并列最多列 3 只），“之后 5 日”从它达到最高板那天收盘起算。主线为本轮各产业链环节的涨停家次。核心票按本轮涨停次数、最高连板、升温期涨幅排序，涨停股不足 10 只时用升温期涨幅补足；升温期从低点收盘算到高点收盘，退潮期从高点收盘算到终点收盘。指数为 A股物理AI指数。' +
           '局限：情绪分是相对近 ' + L.moodbt.win + ' 个交易日的分位，不同年份的同一分数热度不完全可比；候选池用的是现在的名单，回看历史时漏掉了当时热门、后来不在名单里的公司（前视偏差）；涨停按日线涨跌幅推算。' }) : '') +
+      (L.research && L.research.ok ? card({ title: '研报与公告', sub: '近 90 天；研报为主题研报，公告与调研为 A 股公司公告和调研纪要里提到主题的段落',
+        tools: '<div class="tools">' + seg('resDays', ['90天', '30天', '7天'], state.resDays, '时间') + seg('resTab', ['研报', '公告与调研'], state.resTab, '类型') + '</div>', body: '<ul class="news res" id="res"></ul><div class="more-row"><button type="button" class="btn-more" data-more="resMore"></button></div>',
+        demo: 'live', src: '同花顺问财（研报、上市公司公告检索）', method: L.research.rule }) : '') +
       '</div>';
     if (L.tape && L.tape.ok) drawMood();
     drawIdxCustom(); drawIndex(); drawBt(); drawWatch(); drawNews(); drawCal(); if ($('#res')) drawRes(); drawCn(); drawHn(); drawRtBar();
@@ -823,14 +823,14 @@
   }
   function drawRes() {
     const rep = state.resTab === '研报', from = sinceDays(parseInt(state.resDays, 10)), list = ((rep ? L.research.reports : L.research.notices) || []).filter(x => x.t.slice(0, 10) >= from);
-    const shown = state.resMore ? list : list.slice(0, 8);
+    const shown = state.resMore ? list : list.slice(0, 5);
     $('#res').innerHTML = shown.map(x => '<li><time datetime="' + esc(x.t) + '">' + esc(x.t.slice(0, 10)) + '</time><span class="tag" title="' + esc(rep ? x.org : x.co) + '">' + esc(rep ? x.org.replace(/证券|股份有限公司|有限责任公司/g, '') : x.co) + '</span><div>' +
       (x.url ? '<a class="news-t" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.title) + '</a>' : '<span class="news-t">' + esc(x.title) + '</span>') +
       (x.summary ? '<div class="news-o">' + esc(x.summary) + '</div>' : '') +
       '<div class="news-m">' + (rep ? '' : '<span class="tag">' + esc(x.kind) + '</span>' + (x.pool ? '<span class="tag tag--blue" title="标的池内的公司">池内</span>' : '')) + '<span>' + esc([rep ? x.author : '', '检索词：' + x.q].filter(Boolean).join(' · ')) + '</span></div></div></li>').join('') ||
       '<li class="empty">近 ' + parseInt(state.resDays, 10) + ' 天没有检索到' + state.resTab + '。</li>';
     const b = $('[data-more="resMore"]');
-    b.hidden = list.length <= 8;
+    b.hidden = list.length <= 5;
     b.textContent = state.resMore ? '收起' : '显示全部 ' + list.length + ' 条';
   }
   on.resTab = on.resDays = () => { state.resMore = false; drawRes(); };
