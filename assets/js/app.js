@@ -1353,10 +1353,10 @@
       '<div class="grid">' +
       card({ no: '1.1', title: '事件—标的—反应矩阵', sub: '格内为事件后的超额收益（%）；左侧三列为三地物理AI成分均值，右侧为选择的标的（默认各环节龙头，按产业链排列）',
         tools: '<button type="button" class="btn-more" data-toggle="picker" aria-expanded="false"></button>',
-        body: '<div id="picker" hidden></div><div class="mx-time" id="mx-time"></div><div class="mx-layout"><div><div id="mx"></div><div id="mx-sum" aria-live="polite"></div><div id="mx-chk"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
+        body: '<div id="picker" hidden></div><div class="mx-time" id="mx-time"></div><div class="mx-layout"><div><div id="mx"></div><div id="mx-sum" aria-live="polite"></div></div><aside class="detail" id="mx-detail" aria-live="polite"></aside></div>', demo: 'live',
         src: '行情来自新浪财经',
         method: '超额收益 = 个股收益 − 基准收益，基准为' + ['A股', '港股', '美股'].map(m => m + (b[m] ? b[m].name : '')).join('、') + '；海外事件对 A 股和港股取下一交易日，美股盘后公布的也取下一交易日。矩阵只放通过筛选的事件，筛选规则和被剔除的事件见下方“事件筛选”；选了发起公司时，该公司的全部事件都列出，未通过筛选的灰色显示。成分均值为该市场物理AI指数成分的等权平均超额。默认标的为产业链六个环节的龙头（国内外各取 1–2 家市场公认、市值和业务纯度领先的公司，名单在 pipeline/indices.json 的 show）；“选择标的”里可按环节勾选，或搜索候选池里的任意一只。' +
-          (L.evco ? '事件分级：' + L.evco.rule + '级别检验用全部事件（含未通过筛选的），按次日相关市场成分平均超额的绝对值比较；国内事件不计美股。' : '') }) +
+          (L.evco ? '事件分级：' + L.evco.rule : '') }) +
       card({ no: '1.2', title: '按事件类型汇总', sub: '各市场物理AI指数成分的平均超额收益，国内、海外分开统计', body: '<div id="types"></div>',
         tools: L.evco ? seg('typesBy', ['按类型', '按级别'], state.typesBy, '汇总方式') : '', demo: 'live', src: '由 1.1 的回溯结果汇总',
         method: '同类事件少于 5 次时不算平均值，只列逐次结果（A 股物理AI指数成分当日平均超额）。' }) +
@@ -1533,14 +1533,6 @@
           return '<td class="' + sg.trim() + '">' + btn(x, si, v, c, L.pool[si].n, cap) + '</td>';
         }).join('') + '</tr>';
     }).join('');
-    const chk = EVCO().check || [];
-    const chkLine = chk.length ? (() => {
-      const mono = chk.every((r, i) => i === 0 || r.abs1 <= chk[i - 1].abs1);
-      const pr = r => Math.round(r.pass / r.n * 100);
-      return '<p class="mx-check"><b>级别检验</b>　全部 ' + chk.reduce((a, r) => a + r.n, 0) + ' 个事件（含未通过筛选的），次日相关市场成分的平均绝对超额：' +
-        chk.map(r => gradeTag(r.g) + r.abs1.toFixed(2) + '%（' + r.n + ' 个，通过筛选 ' + r.pass + ' 个，' + pr(r) + '%）').join('　') + '。' +
-        (mono ? '反应强度随级别递减，分级与实际反应一致。' : (pr(chk[0]) >= Math.max.apply(null, chk.map(pr)) ? 'S 级通过筛选的比例最高，但' : '') + '平均反应没有随级别依次递减，分级规则只得到部分验证，需要更多事件校准。') + '</p>';
-    })() : '';
     const tn = $('#mx-time-n'); if (tn) tn.textContent = rows.length + ' 个事件';
     $('#mx').innerHTML = coNote + (rows.length ? '<div class="tbl-wrap mx-scroll"><table class="mx"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>'
       : '<p class="note">' + (co !== '全部' && co !== '其他' && !EVS().some(x => x.e.co === co) ? '事件库里还没有' + esc(co) + '发起的事件，待补充。' : '这个筛选条件下没有事件。') + '</p>') +
@@ -1548,7 +1540,6 @@
       '<div class="mx-foot"><span class="scale">跌 ' + DOWN.slice().reverse().map(c => '<i style="background:' + c + '"></i>').join('') + '<i style="background:#f1f2f4"></i>' + UP.map(c => '<i style="background:' + c + '"></i>').join('') + ' 涨</span>' +
       '<span>红涨绿跌；个股色阶上限 ±' + cap + '%，成分均值 ±' + capA + '%</span><span>' + gradeTag('S') + gradeTag('A') + gradeTag('B') + '事件级别</span><span>— 当时未上市或上市不足 20 日</span><span>… 窗口尚未走完</span><span><i class="lim-key"></i>一字涨跌停</span>' +
       (co !== '全部' ? '<span class="mx-out-key">灰色行：未通过筛选</span>' : '') + '</div>';
-    $('#mx-chk').innerHTML = chkLine;
     const sc = $('#mx .mx-scroll'), on_ = sc && sc.querySelector('[aria-pressed="true"]');
     if (on_) { const tr = on_.closest('tr'), top = tr.offsetTop, hd = sc.querySelector('thead').offsetHeight; if (top < sc.scrollTop + hd || top + tr.offsetHeight > sc.scrollTop + sc.clientHeight) sc.scrollTop = top - hd - 4; }
   }
@@ -1585,7 +1576,7 @@
         '<div class="stats">' + stat('1D 超额', pct(c.d1), dir(c.d1)) + stat('5D 超额', pct(c.d5), dir(c.d5)) + stat('20D 超额', pct(c.d20), dir(c.d20)) + '</div>';
       if (c.path) {
         chart = c;
-        html += '<div class="chart" id="car" style="height:170px"></div>' +
+        html += '<div class="chart" id="car" style="height:250px"></div>' +
           '<div class="stats stats--2">' + stat('当日涨跌幅', pct(c.raw), dir(c.raw)) + stat('当日成交量', c.vol == null ? '—' : c.vol.toFixed(1) + ' 倍<span class="stat-l">　对比前 20 日均量</span>') + '</div>' +
           (c.flag ? '<p class="note">当日为' + c.flag + '，无法正常成交，收益率不代表真实可得收益。</p>' : '') +
           '<p class="note">曲线为相对事件前一日收盘的累计超额收益。</p>' +

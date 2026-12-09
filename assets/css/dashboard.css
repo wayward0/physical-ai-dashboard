@@ -763,7 +763,7 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .mx-time-c .dp-sel { width: 140px; }
 
 /* 1.1 布局：矩阵限高滚动，事件概况在矩阵下方三列，右侧只放标的走势（不吸顶，随页面正常滚动） */
-.mx-scroll { max-height: 470px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.mx-scroll { max-height: 360px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .mx-scroll .mx thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
 .mx-scroll .mx th[scope="row"] { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 #mx-sum .ev-sum { margin-top: var(--s-4); padding-top: var(--s-4); }
@@ -771,5 +771,4 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .ev-sum-h b { font-weight: 600; margin-right: 6px; }
 .ev-sum-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s-3) var(--s-5); align-items: start; }
 .ev-sum-g > div > .block-h:first-child { margin-top: 0; }
-#mx-chk .mx-check { margin-top: var(--s-4); }
 .mx-scroll .mx thead th:first-child { left: 0; z-index: 3; }
