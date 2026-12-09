@@ -432,7 +432,7 @@
   function btDayLine(k) {
     const B = L.moodbt, it = (l, v) => '<span><span class="muted">' + l + '</span> ' + v + '</span>';
     const ix = k > 0 && B.ix[k] && B.ix[k - 1] ? (B.ix[k] / B.ix[k - 1] - 1) * 100 : null;
-    return '<div class="cal-day"><b>' + B.d[k] + '</b>' + phChip(btPh(k)) + it('情绪分', '<b>' + (B.s[k] == null ? '—' : B.s[k]) + '</b>') + it('涨停', B.zt[k]) + it('跌停', B.dt[k]) +
+    return '<div class="mc-day"><b>' + B.d[k] + '</b>' + phChip(btPh(k)) + it('情绪分', '<b>' + (B.s[k] == null ? '—' : B.s[k]) + '</b>') + it('涨停', B.zt[k]) + it('跌停', B.dt[k]) +
       it('封板率', B.seal[k] == null ? '—' : B.seal[k] + '%') + it('晋级率', B.pr[k] == null ? '—' : B.pr[k] + '%') +
       it('最高板', B.h[k] >= 2 ? B.h[k] + ' 板 ' + esc(B.top[k]) : B.h[k] ? '首板' : '—') + it('指数', ix == null ? '—' : '<span class="' + dir(ix) + '">' + pct(ix, 2) + '</span>') + '</div>';
   }
@@ -503,23 +503,23 @@
         for (let w = 0; w < 5; w++) {
           const ds = cur.toISOString().slice(0, 10), k = idx[ds], dd = +ds.slice(8), lab = (dd === 1 || f ? +ds.slice(5, 7) + '/' : '') + dd;
           if (k != null) f = false;
-          if (k == null) r += '<div class="cal-c is-off">' + (cur >= D0 && cur <= D1 ? '<span class="cal-d">' + lab + '</span><span class="cal-x">休</span>' : '') + '</div>';
+          if (k == null) r += '<div class="mc-c is-off">' + (cur >= D0 && cur <= D1 ? '<span class="mc-d">' + lab + '</span><span class="mc-x">休</span>' : '') + '</div>';
           else {
             const p = btPh(k);
-            r += '<button type="button" class="cal-c' + (k === kd ? ' is-on' : '') + '" data-btday="' + k + '" style="--pc:' + (PH_C[p] || C.ink3) + '" aria-pressed="' + (k === kd) + '" title="' + ds + ' ' + p + ' ' + B.s[k] + '">' +
-              '<span class="cal-d">' + lab + (k === pkD ? ' <i class="cal-pk">峰</i>' : k === trD ? ' <i class="cal-tr">谷</i>' : '') + '</span><b class="cal-s">' + (B.s[k] == null ? '—' : B.s[k]) + '</b><span class="cal-p">' + p + '</span></button>';
+            r += '<button type="button" class="mc-c' + (k === kd ? ' is-on' : '') + '" data-btday="' + k + '" style="--pc:' + (PH_C[p] || C.ink3) + '" aria-pressed="' + (k === kd) + '" title="' + ds + ' ' + p + ' ' + B.s[k] + '">' +
+              '<span class="mc-d">' + lab + (k === pkD ? ' <i class="mc-pk">峰</i>' : k === trD ? ' <i class="mc-tr">谷</i>' : '') + '</span><b class="mc-s">' + (B.s[k] == null ? '—' : B.s[k]) + '</b><span class="mc-p">' + p + '</span></button>';
           }
           cur.setUTCDate(cur.getUTCDate() + 1);
         }
         cur.setUTCDate(cur.getUTCDate() + 2);
         rowsC += r;
       }
-      cal = '<div class="cal-box" id="cal-box"><div class="cal">' + '一二三四五'.split('').map(x => '<div class="cal-wk">' + x + '</div>').join('') + rowsC + '</div></div>';
+      cal = '<div class="mc-box" id="mc-box"><div class="mc">' + '一二三四五'.split('').map(x => '<div class="mc-wk">' + x + '</div>').join('') + rowsC + '</div></div>';
       dayLine = btDayLine(kd);
     }
-    const cb0 = $('#cal-box'), calKeep = cb0 && +cb0.dataset.ka === (sel ? sel.ka : -1) ? cb0.scrollTop : null;
+    const cb0 = $('#mc-box'), calKeep = cb0 && +cb0.dataset.ka === (sel ? sel.ka : -1) ? cb0.scrollTop : null;
     box.innerHTML = cmpRow + chart + pick + '<div class="cyc-grid"><div class="cyc-det">' + cal + dayLine + '</div><div class="cyc-det">' + det + '</div></div>' + (stT ? '<div class="cyc-st">' + stT + '</div>' : '');
-    const cb = $('#cal-box');
+    const cb = $('#mc-box');
     if (cb) {
       cb.dataset.ka = sel.ka;
       const grid = cb.closest('.cyc-grid'), left = grid.children[0], right = grid.children[1];
@@ -1787,8 +1787,8 @@
     const bday = t.closest('[data-btday]');
     if (bday) {
       state.btDay = +bday.dataset.btday;
-      document.querySelectorAll('.cal-c[data-btday]').forEach(x => { const on = x === bday; x.classList.toggle('is-on', on); x.setAttribute('aria-pressed', on); });
-      const dl = document.querySelector('.cal-day'); if (dl) dl.outerHTML = btDayLine(state.btDay);
+      document.querySelectorAll('.mc-c[data-btday]').forEach(x => { const on = x === bday; x.classList.toggle('is-on', on); x.setAttribute('aria-pressed', on); });
+      const dl = document.querySelector('.mc-day'); if (dl) dl.outerHTML = btDayLine(state.btDay);
       return;
     }
     const bstep = t.closest('[data-btstep]');
