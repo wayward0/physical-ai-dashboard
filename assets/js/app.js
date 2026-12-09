@@ -30,7 +30,7 @@
   const savedSel = (store.get('pai.sel2', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
-    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '',
+    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btMode: '高潮≥80', btMin: '≥2天', btEp: null, btMore: false, btStMore: false, btBase: 'A股物理AI指数',
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
@@ -407,6 +407,106 @@
       '<span class="muted">至</span><label class="f-group"><input type="date" class="dp-sel" id="idx-to" min="' + lo + '" max="' + hi + '" value="' + state.idxTo + '" aria-label="截止日"></label>';
   }
   on.idxRange = () => { drawIdxCustom(); drawBoard(); drawIndex(); };
+  /* ───────────── 情绪回溯 ─────────────
+     数据见 build.py mood_backtest：情绪分补算到行情起点，连续 ≥2 天达到阈值记一段；前端按最少天数筛选 */
+  const BT_KEY = { '高潮≥80': 'hot80', '偏热≥60': 'hot60', '冰点≤20': 'cold20' };
+  function btEps() {
+    const B = L.moodbt, n = parseInt(state.btMin.slice(1), 10);
+    return (B.ep[BT_KEY[state.btMode]] || []).filter(e => e.n >= n);
+  }
+  function drawBt() {
+    const box = $('#bt'), B = L.moodbt;
+    if (!box || !B || !B.ok) return;
+    const cold = state.btMode === '冰点≤20', eps = btEps();
+    const sel = eps.find(e => e.a === state.btEp) || eps[eps.length - 1] || null;
+    const sg = (v, d) => (v == null ? '—' : '<span class="' + dir(v) + '">' + pct(v, d == null ? 1 : d) + '</span>');
+    const avg = xs => { const ys = xs.filter(x => x != null); return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : null; };
+    const after = eps.map(e => e.ix5).filter(x => x != null);
+    const sum = eps.length
+      ? '<div class="bt-sum"><span>共 <b>' + eps.length + '</b> 段，合计 <b>' + eps.reduce((a, e) => a + e.n, 0) + '</b> 个交易日</span>' +
+        '<span>段内 ' + B.idxName + '平均 ' + sg(avg(eps.map(e => e.ix))) + '</span>' +
+        '<span>结束后 5 日平均 ' + sg(avg(after)) + '，上涨 <b>' + after.filter(x => x > 0).length + '</b> / ' + after.length + ' 段</span>' +
+        '<span>结束后 10 日平均 ' + sg(avg(eps.map(e => e.ix10))) + '</span></div>'
+      : '<p class="note">' + B.d[0] + ' 以来没有符合条件的时段。</p>';
+    const rows = eps.slice().reverse(), shown = state.btMore ? rows : rows.slice(0, 8);
+    const epTable = eps.length ? table([
+      { k: 'a', t: '时段', cls: 'nowrap', f: e => '<button type="button" class="btn-deep bt-pick" data-bt-ep="' + e.a + '" aria-pressed="' + (sel === e) + '">' + e.a + (e.b !== e.a ? ' 至 ' + e.b.slice(5) : '') + '</button>' },
+      { k: 'n', t: '天数', num: true },
+      { k: 'pk', t: cold ? '最低情绪分' : '最高情绪分', num: true },
+      { k: 'zt', t: '涨停家次', num: true },
+      { k: 'h', t: '最高连板', num: true, f: e => (e.h ? e.h + ' 板' : '—') },
+      { k: 'ix', t: '段内指数', num: true, f: e => sg(e.ix) },
+      { k: 'pl', t: '段内等权', num: true, f: e => sg(e.pl) },
+      { k: 'ix5', t: '结束后 5 日', num: true, f: e => sg(e.ix5) },
+      { k: 'ix10', t: '结束后 10 日', num: true, f: e => sg(e.ix10) }
+    ], shown) + (rows.length > 8 ? '<div class="more-row"><button type="button" class="btn-more" data-more="btMore">' + (state.btMore ? '收起' : '显示全部 ' + rows.length + ' 段') + '</button></div>' : '') : '';
+    const co = c => B.sm[c] || [c, '', ''];
+    const name = c => '<span class="' + (co(c)[2] === 'core' ? 'mood-core' : '') + '">' + esc(co(c)[0]) + '</span> <span class="muted">' + esc(c) + '</span>';
+    let stocks = '';
+    if (sel) {
+      const lay = Object.keys(sel.lay).sort((a, b) => sel.lay[b] - sel.lay[a]);
+      const st = sel.st.slice().sort((a, b) => b[1] - a[1] || b[2] - a[2] || b[3] - a[3]);
+      stocks = '<div class="block-h">' + sel.a + (sel.b !== sel.a ? ' 至 ' + sel.b : '') + ' 的个股</div>' +
+        (lay.length ? '<div class="mood-topics"><span class="muted">涨停分布</span>' + lay.map(l => '<span>' + esc(l) + ' <b>' + sel.lay[l] + '</b></span>').join('') + '</div>' : '') +
+        table([
+          { k: 'c', t: '公司', cls: 'strong nowrap', f: r => name(r[0]) + (r[5] ? ' <span class="tag">涨幅前 10</span>' : '') },
+          { k: 'l', t: '环节', cls: 'nowrap muted', f: r => esc(co(r[0])[1]) },
+          { k: 'zt', t: '涨停', num: true, f: r => r[1] || '—' },
+          { k: 'h', t: '最高连板', num: true, f: r => (r[2] ? r[2] + ' 板' : '—') },
+          { k: 'r', t: '段内涨跌', num: true, f: r => sg(r[3]) },
+          { k: 'a5', t: '结束后 5 日', num: true, f: r => sg(r[4]) }
+        ], state.btStMore ? st : st.slice(0, 15)) +
+        (st.length > 15 ? '<div class="more-row"><button type="button" class="btn-more" data-more="btStMore">' + (state.btStMore ? '收起' : '显示全部 ' + st.length + ' 只') + '</button></div>' : '');
+    }
+    const agg = {};
+    eps.forEach(e => e.st.forEach(r => { if (!r[1]) return; const a = agg[r[0]] = agg[r[0]] || { c: r[0], k: 0, zt: 0, r: [], a5: [] }; a.k++; a.zt += r[1]; a.r.push(r[3]); a.a5.push(r[4]); }));
+    const freq = Object.keys(agg).map(c => agg[c]).sort((a, b) => b.k - a.k || b.zt - a.zt).slice(0, 15);
+    const freqT = '<div class="block-h">高频个股：在几段里涨停过</div>' + (freq.length ? table([
+      { k: 'c', t: '公司', cls: 'strong nowrap', f: r => name(r.c) },
+      { k: 'l', t: '环节', cls: 'nowrap muted', f: r => esc(co(r.c)[1]) },
+      { k: 'k', t: '段数', num: true, f: r => r.k + ' / ' + eps.length },
+      { k: 'zt', t: '合计涨停', num: true },
+      { k: 'r', t: '段内平均', num: true, f: r => sg(avg(r.r)) },
+      { k: 'a5', t: '结束后 5 日平均', num: true, f: r => sg(avg(r.a5)) }
+    ], freq) : '<p class="note">这些时段里没有涨停股。</p>');
+    const base = state.btBase === '候选池等权' ? 'pl' : 'ix';
+    const cell = v => (v == null ? '—' : sg(v[0], 2) + ' <span class="muted">' + v[1] + '%</span>');
+    const condT = '<div class="bt-cond-h"><div class="block-h">按情绪阶段统计之后的涨跌</div>' + seg('btBase', ['A股物理AI指数', '候选池等权'], state.btBase, '统计对象') + '</div>' +
+      table([
+        { k: 'g', t: '当天情绪', cls: 'strong nowrap', f: r => (r.g === '全部' ? '全部交易日' : esc(r.g)) },
+        { k: 'n', t: '天数', num: true },
+        { k: '1', t: '次日', num: true, f: r => cell(r[base + '1']) },
+        { k: '5', t: '5 日', num: true, f: r => cell(r[base + '5']) },
+        { k: '10', t: '10 日', num: true, f: r => cell(r[base + '10']) },
+        { k: '20', t: '20 日', num: true, f: r => cell(r[base + '20']) }
+      ], B.cond) + '<p class="mood-parts">平均涨跌，灰字为上涨的比例；从当天收盘起算。</p>';
+    box.innerHTML = '<div class="chart" id="bt-chart" style="height:280px"></div>' + sum + epTable +
+      '<div class="mood-grid bt-grid"><div>' + stocks + '</div><div>' + freqT + '</div></div>' + condT;
+    const col = cold ? '42,98,184' : '217,134,0';
+    mk('bt-chart', {
+      grid: { left: 48, right: 40, top: 34, bottom: 58 }, legend: legend({ data: [B.idxName, '情绪分'] }), tooltip: axisTip(),
+      xAxis: catAxis(B.d, { boundaryGap: false, axisLabel: Object.assign({ formatter: v => v.slice(2) }, TXT) }),
+      yAxis: [valAxis({ scale: true, splitNumber: 4 }), valAxis({ min: 0, max: 100, interval: 20, splitLine: { show: false }, position: 'right' })],
+      dataZoom: [{ type: 'inside', startValue: B.d[Math.max(0, B.d.length - 250)] }, { type: 'slider', startValue: B.d[Math.max(0, B.d.length - 250)], height: 16, bottom: 8, borderColor: 'transparent', fillerColor: 'rgba(42,98,184,.12)', textStyle: TXT }],
+      series: [
+        lineSeries(B.idxName, B.ix, C.blue, { markArea: { silent: true, data: eps.map(e => [{ xAxis: e.a, itemStyle: { color: 'rgba(' + col + ',' + (e === sel ? '.38' : '.14') + ')' } }, { xAxis: e.b }]) } }),
+        lineSeries('情绪分', B.s, C.ink3, { yAxisIndex: 1, lineStyle: { width: 1, color: '#9aa3b2' }, itemStyle: { color: '#9aa3b2' },
+          markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', color: C.axis, width: 1 }, data: [{ yAxis: 20 }, { yAxis: 60 }, { yAxis: 80 }] } })
+      ]
+    });
+    const c = charts['bt-chart'];
+    if (c) {
+      c.getZr().off('click');
+      c.getZr().on('click', ev => {
+        const pt = [ev.offsetX, ev.offsetY];
+        if (!c.containPixel('grid', pt)) return;
+        const d = B.d[Math.round(c.convertFromPixel({ seriesIndex: 0 }, pt)[0])], e = d && btEps().find(x => x.a <= d && d <= x.b);
+        if (e) { state.btEp = e.a; state.btStMore = false; drawBt(); }
+      });
+    }
+  }
+  on.btMode = on.btMin = () => { state.btEp = null; state.btMore = false; drawBt(); };
+  on.btBase = drawBt;
   function renderOverview(el) {
     const themes = ['世界模型', '物理AI', '机器人'], markets = ['全球', '美股', '港股', 'A股'];
     const board = '<div class="bd-scroll" id="board"><div class="board"><div class="bd-h"></div>' + markets.map(m => '<div class="bd-h">' + m + '</div>').join('') +
@@ -439,9 +539,15 @@
         tools: '<div class="tools idx-tools">' + seg('idxRange', RANGES, state.idxRange, '区间') + '<span id="idx-custom"></span></div>', body: board + '<div class="idx-detail" id="idx-detail" aria-live="polite"></div>', demo: 'live',
         src: '中证指数公司（官方主题指数成分）、券商研报（点名公司）、新浪财经（行情）、iFinD（市值与估值）、东方财富（主营构成）',
         method: '编制规则：' + L.rule + '。全球指数为已编制的分市场指数（至少两个）按日收益等权合成，各市场用本币收益，未做汇率调整。成分分层用的是当前的业务纯度和来源，回算历史时沿用当前分层（有前视偏差）；历史市值按“现价市值 × 当时价格 / 现价”估算，未考虑股本变动；成交额按前复权收盘价 × 成交量估算。天娱数科已公告澄清无相关收入，不纳入。A 股机器人指数另画中证机器人指数 H30590 作参照。' }) +
+      (L.moodbt && L.moodbt.ok ? card({ title: '情绪回溯', sub: L.moodbt.d[0] + ' 至 ' + L.moodbt.d[L.moodbt.d.length - 1] + '；连续高情绪或冰点的时段、对应个股和之后的表现',
+        tools: '<div class="tools">' + seg('btMode', Object.keys(BT_KEY), state.btMode, '情绪条件') + seg('btMin', ['≥2天', '≥3天', '≥5天'], state.btMin, '最少连续天数') + '</div>',
+        body: '<div id="bt"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）',
+        method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。情绪段 = 情绪分连续 N 个交易日都达到阈值（冰点为都不高于 20），中间断一天即分成两段。' +
+          '段内涨跌从开始前一天收盘算到最后一天收盘；结束后 5 日、10 日从最后一天收盘起算；指数为 A股物理AI指数，等权为候选池 A 股每日等权平均。个股列出段内涨停过的（最多 25 只）和段内涨幅前 10。' +
+          '按情绪阶段的统计中，相邻交易日的未来收益区间重叠，样本并不独立，只作参考。局限：情绪分是相对近 ' + L.moodbt.win + ' 个交易日的分位，不同年份的同一分数热度不完全可比；候选池用的是现在的名单，回看历史时漏掉了当时热门、后来不在名单里的公司（前视偏差）；涨停按日线涨跌幅推算。' }) : '') +
       '</div>';
     if (L.tape && L.tape.ok) drawMood();
-    drawIdxCustom(); drawIndex(); drawWatch(); drawNews(); drawCal(); if ($('#res')) drawRes(); drawCn(); drawHn(); drawRtBar();
+    drawIdxCustom(); drawIndex(); drawBt(); drawWatch(); drawNews(); drawCal(); if ($('#res')) drawRes(); drawCn(); drawHn(); drawRtBar();
   }
   const MOOD_C = { 冰点: '#2a62b8', 偏冷: '#6b8fc9', 中性: '#6b7488', 偏热: '#d98600', 高潮: '#c5302b' };
   function moodBadge(t) {
@@ -1587,6 +1693,8 @@
   });
   document.addEventListener('click', e => {
     const t = e.target;
+    const bte = t.closest('[data-bt-ep]');
+    if (bte) { state.btEp = bte.dataset.btEp; state.btStMore = false; drawBt(); return; }
     const mdb = t.closest('[data-mday]');
     if (mdb) { const ds = moodDays(), i = ds.indexOf(moodView().asOf) + +mdb.dataset.mday; if (ds[i]) setMoodDay(ds[i]); return; }
     const sb = t.closest('.seg-b');
@@ -1660,7 +1768,7 @@
     if (more) {
       const k = more.dataset.more;
       state[k] = !state[k];
-      ({ newsMore: drawNews, resMore: drawRes, idxMore: drawIndex, idxWatch: drawIndex, valMore: drawVal, purMore: drawPurTbl, finMore: drawFin, poolMore: drawStocks }[k])();
+      ({ newsMore: drawNews, resMore: drawRes, idxMore: drawIndex, idxWatch: drawIndex, btMore: drawBt, btStMore: drawBt, valMore: drawVal, purMore: drawPurTbl, finMore: drawFin, poolMore: drawStocks }[k])();
     }
   });
 

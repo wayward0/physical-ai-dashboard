@@ -1248,6 +1248,7 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
         days[o["d"]] = dict(x, today=o, yday={k: yo.get(k) for k in ("zt", "zb", "dt", "seal", "height", "upRatio", "score", "label", "promoAll")},
                               seal20=r1(sum(h["seal"] for h in w20) / len(w20), 0) if w20 else None)
 
+    bt = mood_backtest(dates, hist, lo, day, PARTS, pctl, win, C, U, S, meta, board)
     tiers = [meta[s].get("tier") for s in C.columns]
     # 盘中实时（前端用腾讯实时价格按同一口径算“今天”）需要的、截至最近收盘日的状态：
     # base[代码] = [连板数, 近 4 日涨停次数, 近 5 日均量（股）, 近 4 日累计涨跌, 上市不足 5 日]
@@ -1267,7 +1268,91 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             "series": [{k: o.get(k) for k in ("d", "zt", "zb", "dt", "upRatio", "score", "promoAll", "avg", "amt", "amtR", "rel")} | {"me": (o.get("me") or {}).get("med")} for o in series],
             "rel5": rel5, "movers": movers,
             "seal20": r1(sum(o["seal"] for o in series if o.get("seal") is not None) / max(1, sum(o.get("seal") is not None for o in series)), 0),
-            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE, "rt": rt, "days": days}
+            "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE, "rt": rt, "days": days, "bt": bt}
+
+
+BT_MODES = {"hot80": lambda v: v >= 80, "hot60": lambda v: v >= 60, "cold20": lambda v: v <= 20}
+
+
+def mood_backtest(dates, hist, lo, day, PARTS, pctl, win, C, U, S, meta, board) -> dict:
+    """情绪回溯：把情绪分往前补算到行情起点（需满 win 个交易日才计分），找出连续 ≥2 天高情绪 / 冰点的情绪段，
+    列出每段的涨停股和涨幅前 10、段内与结束后的指数表现；另按情绪阶段统计之后 1/5/10/20 日的涨跌。"""
+    allh = [day(i) for i in range(1, lo)] + hist   # allh[k] 对应 dates[k + 1]
+    I, Sc = [], []
+    for k in range(win - 1, len(allh)):
+        w = allh[k - win + 1: k + 1]
+        ps = [pctl([f(x) for x in w], f(allh[k])) for _, _, f in PARTS]
+        ps = [x for x in ps if x is not None]
+        I.append(k + 1)
+        Sc.append(r1(sum(ps) / len(ps), 0) if ps else None)
+    if len(I) < 30:
+        return {"ok": False}
+    last = len(dates) - 1
+    D = [dates[i] for i in I]
+    pl = (1 + C.mean(axis=1, skipna=True).fillna(0)).cumprod()   # 候选池等权
+    PL = [float(x) for x in pl]
+    bA = next((b for b in board if b.get("market") == "A股" and b.get("theme") == "物理AI" and b.get("dates")), None)
+    ixm = dict(zip(bA["dates"], bA["series"])) if bA else {}
+    IX = [ixm.get(d) for d in dates]
+    ret = lambda L, a, b: r1((L[b] / L[a] - 1) * 100, 2) if 0 <= a and b <= last and L[a] and L[b] else None
+    sm, ep = {}, {}
+    for mode, f in BT_MODES.items():
+        cond = [v is not None and f(v) for v in Sc] + [False]
+        out, st = [], None
+        for k, v in enumerate(cond):
+            if v and st is None:
+                st = k
+            elif not v and st is not None:
+                if k - st >= 2:
+                    out.append((st, k - 1))
+                st = None
+        eps = []
+        for a, b in out:
+            ia, ib = I[a], I[b]
+            seg = slice(ia, ib + 1)
+            zc = U.iloc[seg].sum()
+            hm = S.iloc[seg].max()
+            sr = (1 + C.iloc[seg].fillna(0)).prod() - 1
+            alive = C.iloc[seg].notna().any()
+            a5 = (1 + C.iloc[ib + 1: ib + 6].fillna(0)).prod() - 1 if ib + 5 <= last else None
+            zt_ids = sorted([x for x in zc.index if zc[x] > 0], key=lambda x: (-zc[x], -hm[x], -sr[x]))[:25]
+            top = [x for x in sr[alive].sort_values(ascending=False).index[:10]]
+            lay = {}
+            for x in zc.index:
+                if zc[x] > 0:
+                    lay[meta[x].get("l") or "其他"] = lay.get(meta[x].get("l") or "其他", 0) + int(zc[x])
+            st_ = []
+            for x in list(dict.fromkeys(zt_ids + top)):
+                c = meta[x]["c"]
+                sm[c] = [meta[x]["n"], meta[x].get("l") or "", meta[x].get("tier") or ""]
+                st_.append([c, int(zc[x]), int(hm[x]), r1(float(sr[x]) * 100, 1), r1(float(a5[x]) * 100, 1) if a5 is not None else None, 1 if x in top else 0])
+            sv = Sc[a: b + 1]
+            eps.append({"a": dates[ia], "b": dates[ib], "n": b - a + 1, "pk": max(sv) if mode != "cold20" else min(sv), "avg": r1(sum(sv) / len(sv), 0),
+                        "zt": int(zc.sum()), "h": int(hm.max()), "ix": ret(IX, ia - 1, ib), "pl": ret(PL, ia - 1, ib),
+                        "ix5": ret(IX, ib, ib + 5), "ix10": ret(IX, ib, ib + 10), "pl5": ret(PL, ib, ib + 5), "pl10": ret(PL, ib, ib + 10),
+                        "lay": lay, "st": st_})
+        ep[mode] = eps
+    # 条件统计：按当天情绪阶段分组，之后 h 日候选池等权、A股物理AI指数的平均涨跌和上涨概率（样本重叠，仅作参考）
+    lab = lambda v: next(lb for th, lb in MOOD_LABELS if v < th)
+    groups = {lb: [] for _, lb in MOOD_LABELS}
+    groups["全部"] = []
+    for k, i in enumerate(I):
+        if Sc[k] is None:
+            continue
+        groups[lab(Sc[k])].append(i)
+        groups["全部"].append(i)
+    cond = []
+    for g, ids in groups.items():
+        row = {"g": g, "n": len(ids)}
+        for h in (1, 5, 10, 20):
+            for key, L in (("pl", PL), ("ix", IX)):
+                xs = [ret(L, i, i + h) for i in ids]
+                xs = [x for x in xs if x is not None]
+                row[f"{key}{h}"] = [r1(sum(xs) / len(xs), 2), r1(sum(x > 0 for x in xs) / len(xs) * 100, 0), len(xs)] if xs else None
+        cond.append(row)
+    return {"ok": True, "d": D, "s": Sc, "zt": [allh[i - 1]["zt"] for i in I],
+            "ix": [r1(IX[i], 1) if IX[i] else None for i in I], "pl": [r1(PL[i] / PL[I[0]] * 1000, 1) for i in I],
+            "ep": ep, "sm": sm, "cond": cond, "labels": MOOD_LABELS, "idxName": "A股物理AI指数", "win": win}
 
 
 MOVE_TYPES = ["封涨停板", "打开涨停板", "火箭发射", "大笔买入", "高台跳水", "大笔卖出", "封跌停板"]
@@ -1753,6 +1838,7 @@ def main() -> None:
     # 打板统计
     limits = limit_stats(pool, px)
     tape = tape_extras(market_mood(pool, px, board, bench.get("A股")), pool)
+    moodbt = tape.pop("bt", None) if tape.get("ok") else None   # 情绪回溯单独放，盘中实时不用复制它
 
     # 4. 近一月涨跌排行
     rankings = {}
@@ -1808,6 +1894,7 @@ def main() -> None:
         "rankings": rankings,
         "limits": limits,
         "tape": tape,   # 首页“今日盘面”（"mood" 已被舆情占用）
+        "moodbt": moodbt,   # 首页“情绪回溯”
         "calendar": cal,
         "news": news,
         "research": research,

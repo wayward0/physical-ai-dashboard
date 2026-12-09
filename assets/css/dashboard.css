@@ -650,3 +650,13 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
   .card-h > div:first-child { flex: 1 1 220px; }
   .card-h .tools { justify-content: flex-start; }
 }
+
+/* 情绪回溯 */
+.bt-sum { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: var(--s-3) 0; font-size: 13px; color: var(--ink-2); }
+.bt-sum b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bt-pick[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.bt-grid { margin-top: var(--s-5); }
+.bt-cond-h { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; margin: var(--s-5) 0 var(--s-2); }
+.bt-cond-h .block-h { margin: 0; }
+.mood-grid.bt-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .mood-grid.bt-grid { grid-template-columns: minmax(0, 1fr); } }
