@@ -627,8 +627,6 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .rt-r { display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; }
 .rt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 3px rgba(197, 48, 43, .15); }
 .rt-msg { color: var(--amber-ink); background: var(--amber-wash); padding: 2px 8px; border-radius: var(--r-sm); }
-.rt-auto { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
-.rt-auto input { accent-color: var(--blue); }
 .btn-rt { background: var(--surface); color: var(--ink); white-space: nowrap; }
 .btn-rt:disabled { opacity: .6; cursor: default; }
 .btn-rt.is-new { background: var(--blue); border-color: var(--blue); color: #fff; }
