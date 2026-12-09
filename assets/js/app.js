@@ -30,7 +30,7 @@
   const savedSel = (store.get('pai.sel2', null) || []).map(k => L.pool.findIndex(p => poolKey(p) === k)).filter(i => i > -1);
   const state = {
     newsRegion: '全部', newsTag: '全部', newsDays: '7天', newsMore: false, resTab: '研报', resDays: '90天', resMore: false, calRegion: '全部',
-    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btStMore: false,
+    moodDay: '', idxRange: '当日', idxFrom: '', idxTo: '', btWin: null, btMode: '按天', btCyc: null, btDay: null, btStMore: false,
     tlLane: '全部', frForm: '世界模型',
     mkt: '全部', layer: '全部',
     valTheme: '全部', valMkt: '全部', valMore: false, finMkt: '全部', finMore: false, finView: '盈利与研发', purMore: false,
@@ -423,8 +423,18 @@
   const btLabel = v => (v == null ? null : (L.moodbt.labels.find(x => v < x[0]) || [0, null])[1]);
   const btPh = k => (L.moodbt.ph[k] == null ? '' : L.moodbt.phases[L.moodbt.ph[k]]);
   const phChip = p => (p ? '<span class="ph-chip" style="--pc:' + PH_C[p] + '">' + p + '</span>' : '');
+  /* 一轮的波峰 = 本轮内原始情绪分最高的一天；波谷 = 本轮起点起 5 天内最低的一天（图上的红点、绿点和日历上的“峰”“谷”共用） */
+  function btExt(c) {
+    const s = L.moodbt.s, ext = (a, b, sg) => { let m = -1; for (let k = a; k <= b; k++) if (s[k] != null && (m < 0 || sg * (s[k] - s[m]) > 0)) m = k; return m < 0 ? a : m; };
+    const pk = ext(c.ka, c.kb, 1);
+    return { pk, tr: ext(c.ka, Math.max(c.ka, Math.min(c.ka + 5, pk)), -1) };
+  }
   function btCycOf(all, k) { return all.find(c => k > c.ka && k <= c.kb) || all.find(c => k === c.ka) || null; }
-  function selCyc(ka) { state.btCyc = ka; state.btStMore = false; drawBt(); }
+  function selCyc(ka, k) {
+    const v = btView(), c = v.all.find(x => x.ka === ka), WN = btWinN(), w = state.btWin || [Math.max(0, v.n - WN), v.n - 1];
+    if (c && (c.kb < w[0] || c.ka > w[1])) { const a0 = Math.max(0, Math.min(v.n - WN, ((c.ka + c.kb) >> 1) - (WN >> 1))); state.btWin = [a0, Math.min(v.n - 1, a0 + WN - 1)]; }
+    state.btCyc = ka; state.btDay = k == null ? null : k; state.btStMore = false; drawBt();
+  }
   function drawBt() {
     const box = $('#bt'), Bm = L.moodbt;
     if (!box || !Bm || !Bm.ok) return;
@@ -452,7 +462,7 @@
       const st = c.st, dn = c.dn > 0 ? st.filter(r => r[4] != null).slice().sort((a, b) => b[4] - a[4]) : [];
       const ph = c.ph === 'up' ? '<span class="tag tag--now">升温中</span>' : c.ph === 'down' ? '<span class="tag">退潮中</span>' : '';
       det = '<div class="cyc-dh"><b>第 ' + c.no + ' 轮</b>' + ph + '</div>' +
-        '<p class="muted tnum cyc-dd">' + B.d[c.ka] + ' 低点 → ' + B.d[c.kp] + ' 高点 → ' + (c.ph ? '至今' : B.d[c.kb] + ' 低点') + '</p>' +
+        '<p class="muted tnum cyc-dd">' + B.d[c.ka] + ' 低点 → ' + B.d[btExt(c).pk] + ' 高点（' + B.s[btExt(c).pk] + '）→ ' + (c.ph ? '至今' : B.d[c.kb] + ' 低点') + '</p>' +
         '<div class="stats cyc-stats">' + stat('升温 / 退潮', c.up + ' / ' + c.dn + ' 天') + stat('指数 升温 / 退潮', sg(c.ixU) + ' / ' + sg(c.ixD)) +
         stat('涨停峰值', c.ztMax + ' 家 <small class="muted">' + md(c.ztMaxD) + '</small>') + stat('最高连板', c.h ? c.h + ' 板' : '—') + '</div>' +
         (c.lead.length ? '<div class="cyc-lead"><span class="muted">龙头</span>' + c.lead.map(l => '<span>' + nm(l.c) + ' <b>' + c.h + ' 板</b> <span class="muted">' + md(l.d) + '</span>' + (l.a5 != null ? ' · 之后 5 日 ' + sg(l.a5) : '') + '</span>').join('') + '</div>' : '') +
@@ -468,32 +478,49 @@
         (st.length > 10 ? '<div class="more-row"><button type="button" class="btn-more" data-more="btStMore">' + (state.btStMore ? '收起' : '显示全部 ' + st.length + ' 只') + '</button></div>' : '') +
         (dn.length >= 4 ? '<p class="mood-parts">退潮期最抗跌：' + dn.slice(0, 3).map(r => esc(co(r[0])[0]) + ' ' + pct(r[4], 1)).join('、') + '；跌得最多：' + dn.slice(-3).reverse().map(r => esc(co(r[0])[0]) + ' ' + pct(r[4], 1)).join('、') + '</p>' : '');
     }
-    /* 4. 每日记录：固定高度、滚动查看；按轮分组，点一行选中所在的一轮 */
+    /* 4. 选轮次（‹ 下拉 ›）+ 本轮日历：一周一行（周一至周五），格子颜色 = 当天阶段，点格子看当天明细 */
     const ixd = k => (k > 0 && B.ix[k] && B.ix[k - 1] ? (B.ix[k] / B.ix[k - 1] - 1) * 100 : null);
-    let rows = '', gPrev;
-    for (let k = n - 1; k >= k0; k--) {
-      const c = btCycOf(all, k);
-      if (c !== gPrev) { rows += '<tr class="bt-grp"><td colspan="5">' + (c ? '第 ' + c.no + ' 轮 · ' + B.d[c.ka] + ' 起' : '第 1 轮之前') + '</td></tr>'; gPrev = c; }
-      rows += '<tr data-btk="' + k + '"' + (c && c === sel ? ' class="is-sel"' : '') + '><td class="nowrap">' + B.d[k].slice(5) + '</td>' +
-        '<td class="nowrap"><b class="bt-s" style="color:' + (MOOD_C[btLabel(B.s[k])] || C.ink) + '">' + (B.s[k] == null ? '—' : B.s[k]) + '</b>' + phChip(btPh(k)) + '</td>' +
-        '<td class="num">' + B.zt[k] + ' / ' + B.dt[k] + '</td>' +
-        '<td class="nowrap">' + (B.h[k] >= 2 ? B.h[k] + ' 板 <span class="muted">' + esc(B.top[k]) + '</span>' : B.h[k] ? '首板' : '—') + '</td>' +
-        '<td class="num">' + sg(ixd(k), 2) + '</td></tr>';
+    const si = sel ? all.indexOf(sel) : -1;
+    const pick = sel ? '<div class="cyc-pick"><button type="button" class="btn-deep" data-btstep="-1"' + (si > 0 ? '' : ' disabled') + ' aria-label="上一轮">‹</button>' +
+      '<select id="bt-cyc" aria-label="选择轮次">' + all.map(c => '<option value="' + c.ka + '"' + (c === sel ? ' selected' : '') + '>第 ' + c.no + ' 轮　' + B.d[c.ka] + ' 至 ' + (c.ph ? '今' : B.d[c.kb].slice(5)) + '</option>').reverse().join('') + '</select>' +
+      '<button type="button" class="btn-deep" data-btstep="1"' + (si < all.length - 1 ? '' : ' disabled') + ' aria-label="下一轮">›</button></div>' : '';
+    let cal = '', dayLine = '';
+    if (sel) {
+      const kd = state.btDay != null && state.btDay >= sel.ka && state.btDay <= sel.kb ? state.btDay : sel.kb;
+      const idx = {}; for (let k = sel.ka; k <= sel.kb; k++) idx[B.d[k]] = k;
+      const D0 = new Date(B.d[sel.ka] + 'T00:00:00Z'), D1 = new Date(B.d[sel.kb] + 'T00:00:00Z');
+      const cur = new Date(D0); cur.setUTCDate(cur.getUTCDate() - ((cur.getUTCDay() + 6) % 7));
+      const { pk: pkD, tr: trD } = btExt(sel);
+      let rowsC = '';
+      while (cur <= D1) {
+        let r = '', f = true;
+        for (let w = 0; w < 5; w++) {
+          const ds = cur.toISOString().slice(0, 10), k = idx[ds], dd = +ds.slice(8), lab = (dd === 1 || f ? +ds.slice(5, 7) + '/' : '') + dd;
+          if (k != null) f = false;
+          if (k == null) r += '<div class="cal-c is-off">' + (cur >= D0 && cur <= D1 ? '<span class="cal-d">' + lab + '</span><span class="cal-x">休</span>' : '') + '</div>';
+          else {
+            const p = btPh(k);
+            r += '<button type="button" class="cal-c' + (k === kd ? ' is-on' : '') + '" data-btday="' + k + '" style="--pc:' + (PH_C[p] || C.ink3) + '" aria-pressed="' + (k === kd) + '" title="' + ds + ' ' + p + ' ' + B.s[k] + '">' +
+              '<span class="cal-d">' + lab + (k === pkD ? ' <i class="cal-pk">峰</i>' : k === trD ? ' <i class="cal-tr">谷</i>' : '') + '</span><b class="cal-s">' + (B.s[k] == null ? '—' : B.s[k]) + '</b><span class="cal-p">' + p + '</span></button>';
+          }
+          cur.setUTCDate(cur.getUTCDate() + 1);
+        }
+        cur.setUTCDate(cur.getUTCDate() + 2);
+        rowsC += r;
+      }
+      cal = '<div class="cal">' + '一二三四五'.split('').map(x => '<div class="cal-wk">' + x + '</div>').join('') + rowsC + '</div>';
+      const k = kd, it = (l, v) => '<span><span class="muted">' + l + '</span> ' + v + '</span>';
+      dayLine = '<div class="cal-day"><b>' + B.d[k] + '</b>' + phChip(btPh(k)) + it('情绪分', '<b>' + (B.s[k] == null ? '—' : B.s[k]) + '</b>') + it('涨停', B.zt[k]) + it('跌停', B.dt[k]) +
+        it('封板率', B.seal[k] == null ? '—' : B.seal[k] + '%') + it('晋级率', B.pr[k] == null ? '—' : B.pr[k] + '%') +
+        it('最高板', B.h[k] >= 2 ? B.h[k] + ' 板 ' + esc(B.top[k]) : B.h[k] ? '首板' : '—') + it('指数', sg(ixd(k), 2)) + '</div>';
     }
-    const tbl = '<div class="block-h">每日记录</div><div class="bt-days" id="bt-days"><table class="tbl bt-dt"><thead><tr><th scope="col">日期</th><th scope="col">情绪分</th>' +
-      '<th scope="col" class="num">涨停 / 跌停</th><th scope="col">最高板</th><th scope="col" class="num">指数</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
-    const dsc = $('#bt-days') ? $('#bt-days').scrollTop : 0;
-    box.innerHTML = cmpRow + chart + '<div class="cyc-grid"><div class="cyc-det">' + det + '</div><div class="cyc-det">' + stT + '</div></div>' + tbl;
-    $('#bt-days').scrollTop = dsc;
+    box.innerHTML = cmpRow + chart + pick + '<div class="cyc-grid"><div class="cyc-det">' + cal + dayLine + '</div><div class="cyc-det">' + det + '</div></div>' + (stT ? '<div class="cyc-st">' + stT + '</div>' : '');
     if (state.btMode === '各轮对比') { drawBtOv(B, cyc, sel, co); return; }
     /* 主图：每天的情绪分（平滑曲线，线色 = 当天阶段）；每轮的波谷（绿点，本轮起点）和波峰（红点，本轮情绪最高的一天，标“第 N 轮”）；
        中位线 50、波峰均线、波谷均线。固定显示 BT_WIN 个交易日，左右拖动查看其他时间 */
     const d = B.d, pieces = [];
     for (let k = 0; k < n; k++) { const p = btPh(k), r = pieces[pieces.length - 1]; if (r && r.p === p) r.lte = k; else pieces.push({ p, gte: k, lte: k, color: PH_C[p] || C.ink3 }); }
-    /* 波峰 = 本轮内原始情绪分最高的一天；波谷 = 本轮起点前后 5 天内最低的一天（轮次按 EMA 划分，点落在原始曲线的拐点上） */
-    const ext = (a, b, sg) => { let m = -1; for (let k = Math.max(0, a); k <= Math.min(n - 1, b); k++) if (B.s[k] != null && (m < 0 || sg * (B.s[k] - B.s[m]) > 0)) m = k; return m < 0 ? a : m; };
-    const pk = all.map(c => ext(c.ka, c.kb, 1));
-    const tr = all.map((c, i) => ext(Math.max(c.ka - 5, i ? pk[i - 1] + 1 : 0), Math.min(c.ka + 5, pk[i]), -1));
+    const ex = all.map(btExt), pk = ex.map(x => x.pk), tr = ex.map(x => x.tr);
     const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
     const pkAvg = Math.round(mean(pk.map(k => B.s[k]))), trAvg = Math.round(mean(tr.map(k => B.s[k])));
     const WN = btWinN(), win = state.btWin && state.btWin[1] <= n - 1 && state.btWin[1] - state.btWin[0] === WN - 1 ? state.btWin : [Math.max(0, n - WN), n - 1];
@@ -526,8 +553,8 @@
       ch.getZr().on('click', ev => {
         const pt = [ev.offsetX, ev.offsetY];
         if (!ch.containPixel('grid', pt)) return;
-        const c = btCycOf(all, Math.round(ch.convertFromPixel({ seriesIndex: 0 }, pt)[0]));
-        if (c) selCyc(c.ka);
+        const k = Math.round(ch.convertFromPixel({ seriesIndex: 0 }, pt)[0]), c = btCycOf(all, k);
+        if (c) selCyc(c.ka, k);
       });
     }
   }
@@ -593,7 +620,7 @@
       (L.moodbt && L.moodbt.ok ? card({ title: '情绪周期', sub: '每天的情绪分和阶段；一轮 = 从低点升温到高点、再退潮到下一个低点',
         tools: '<div class="tools">' + seg('btMode', ['按天', '各轮对比'], state.btMode, '视图') + '</div>',
         body: '<div id="bt"></div>', demo: 'live', src: '新浪财经、腾讯财经（前复权日线）',
-        method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。周期切分：情绪分做 ' + L.moodbt.ema + ' 日指数平滑，平滑值升破 ' + L.moodbt.hi + ' 进入升温，此前的最低点为本轮起点；升温中的最高点为本轮高点；平滑值跌破 ' + L.moodbt.lo + ' 后开始寻找下一个低点，下一轮起点即本轮终点。最后一轮在下一次升温出现前，低点尚未确认，标“退潮中”或“升温中”。每天的阶段：平滑值从最近高点回落超过 8 分记为转弱、从最近低点回升超过 8 分记为转强；平滑值 ≤35 记冰点；转强时 35–50 为修复、50–62 为发酵、≥62 为高潮；转弱时 ≥50 为分歧、35–50 为退潮（档位越线 2 分才切换，避免来回跳）。阶段规则参考短线复盘的常见划分，是经验口径。图中红点为每轮原始情绪分最高的一天，绿点为本轮起点前后 5 天内最低的一天；波峰均线、波谷均线为全部轮次红点、绿点的平均值。' +
+        method: '情绪分口径同“今日盘面”，往前补算到行情起点；每天要和前 ' + L.moodbt.win + ' 个交易日比较，所以从 ' + L.moodbt.d[0] + ' 起才有分数。周期切分：情绪分做 ' + L.moodbt.ema + ' 日指数平滑，平滑值升破 ' + L.moodbt.hi + ' 进入升温，此前的最低点为本轮起点；升温中的最高点为本轮高点；平滑值跌破 ' + L.moodbt.lo + ' 后开始寻找下一个低点，下一轮起点即本轮终点。最后一轮在下一次升温出现前，低点尚未确认，标“退潮中”或“升温中”。每天的阶段：平滑值从最近高点回落超过 8 分记为转弱、从最近低点回升超过 8 分记为转强；平滑值 ≤35 记冰点；转强时 35–50 为修复、50–62 为发酵、≥62 为高潮；转弱时 ≥50 为分歧、35–50 为退潮（档位越线 2 分才切换，避免来回跳）。阶段规则参考短线复盘的常见划分，是经验口径。图中红点（日历“峰”）为每轮原始情绪分最高的一天，绿点（日历“谷”）为本轮起点起 5 天内最低的一天；波峰均线、波谷均线为全部轮次红点、绿点的平均值。' +
           '涨停峰值为本轮单日涨停家数最多的一天；龙头为本轮连板最高的股票（并列最多列 3 只），“之后 5 日”从它达到最高板那天收盘起算。主线为本轮各产业链环节的涨停家次。核心票按本轮涨停次数、最高连板、升温期涨幅排序，涨停股不足 10 只时用升温期涨幅补足；升温期从低点收盘算到高点收盘，退潮期从高点收盘算到终点收盘。指数为 A股物理AI指数。' +
           '局限：情绪分是相对近 ' + L.moodbt.win + ' 个交易日的分位，不同年份的同一分数热度不完全可比；候选池用的是现在的名单，回看历史时漏掉了当时热门、后来不在名单里的公司（前视偏差）；涨停按日线涨跌幅推算。' }) : '') +
       '</div>';
@@ -1736,6 +1763,7 @@
 
   document.addEventListener('change', e => {
     if (e.target.id === 'mood-day') setMoodDay(e.target.value);
+    if (e.target.id === 'bt-cyc') selCyc(+e.target.value);
     if ((e.target.id === 'idx-from' || e.target.id === 'idx-to') && e.target.value) {
       state[e.target.id === 'idx-from' ? 'idxFrom' : 'idxTo'] = e.target.value;
       if (state.idxFrom > state.idxTo) { const x = state.idxFrom; state.idxFrom = state.idxTo; state.idxTo = x; drawIdxCustom(); }
@@ -1744,13 +1772,10 @@
   });
   document.addEventListener('click', e => {
     const t = e.target;
-    const btk = t.closest('[data-btk]');
-    if (btk) {
-      const v = btView(), k = +btk.dataset.btk, c = btCycOf(v.all, k), WN = btWinN(), w = state.btWin || [Math.max(0, v.n - WN), v.n - 1];
-      if (k < w[0] || k > w[1]) { const a0 = Math.max(0, Math.min(v.n - WN, k - (WN >> 1))); state.btWin = [a0, Math.min(v.n - 1, a0 + WN - 1)]; }
-      if (c) selCyc(c.ka); else drawBt();
-      return;
-    }
+    const bday = t.closest('[data-btday]');
+    if (bday) { state.btDay = +bday.dataset.btday; drawBt(); return; }
+    const bstep = t.closest('[data-btstep]');
+    if (bstep) { const v = btView(), c = v.all[v.all.indexOf(v.sel) + +bstep.dataset.btstep]; if (c) selCyc(c.ka); return; }
     const mdb = t.closest('[data-mday]');
     if (mdb) { const ds = moodDays(), i = ds.indexOf(moodView().asOf) + +mdb.dataset.mday; if (ds[i]) setMoodDay(ds[i]); return; }
     const sb = t.closest('.seg-b');
