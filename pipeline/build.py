@@ -1271,12 +1271,12 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
             "ladder": lad, "broke": broke, "down": dts, "trend": trend, "layers": layers, "themes": themes, "rule": MOOD_RULE, "rt": rt, "days": days, "bt": bt}
 
 
-BT_MODES = {"hot80": lambda v: v >= 80, "hot60": lambda v: v >= 60, "cold20": lambda v: v <= 20}
+CYC_HI, CYC_LO, CYC_EMA = 60, 40, 5   # 情绪周期：情绪分 5 日指数平滑后升破 60 进入升温，跌破 40 记退潮结束
 
 
 def mood_backtest(dates, hist, lo, day, PARTS, pctl, win, C, U, S, meta, board) -> dict:
-    """情绪回溯：把情绪分往前补算到行情起点（需满 win 个交易日才计分），找出连续 ≥2 天高情绪 / 冰点的情绪段，
-    列出每段的涨停股和涨幅前 10、段内与结束后的指数表现；另按情绪阶段统计之后 1/5/10/20 日的涨跌。"""
+    """情绪周期：把情绪分往前补算到行情起点（需满 win 个交易日才计分），做 5 日指数平滑，
+    用 60/40 两条线切分出一轮轮“低点 → 高点 → 下一个低点”的周期；每轮给出升温和退潮天数、指数表现、龙头、主线环节和核心票。"""
     allh = [day(i) for i in range(1, lo)] + hist   # allh[k] 对应 dates[k + 1]
     I, Sc = [], []
     for k in range(win - 1, len(allh)):
@@ -1285,74 +1285,82 @@ def mood_backtest(dates, hist, lo, day, PARTS, pctl, win, C, U, S, meta, board) 
         ps = [x for x in ps if x is not None]
         I.append(k + 1)
         Sc.append(r1(sum(ps) / len(ps), 0) if ps else None)
-    if len(I) < 30:
+    if len(I) < 60:
         return {"ok": False}
-    last = len(dates) - 1
-    D = [dates[i] for i in I]
+    n, last = len(I), len(dates) - 1
+    al, E, v = 2 / (CYC_EMA + 1), [], None
+    for x in Sc:
+        if x is not None:
+            v = x if v is None else v + al * (x - v)
+        E.append(v)
     pl = (1 + C.mean(axis=1, skipna=True).fillna(0)).cumprod()   # 候选池等权
     PL = [float(x) for x in pl]
     bA = next((b for b in board if b.get("market") == "A股" and b.get("theme") == "物理AI" and b.get("dates")), None)
     ixm = dict(zip(bA["dates"], bA["series"])) if bA else {}
     IX = [ixm.get(d) for d in dates]
-    ret = lambda L, a, b: r1((L[b] / L[a] - 1) * 100, 2) if 0 <= a and b <= last and L[a] and L[b] else None
-    sm, ep = {}, {}
-    for mode, f in BT_MODES.items():
-        cond = [v is not None and f(v) for v in Sc] + [False]
-        out, st = [], None
-        for k, v in enumerate(cond):
-            if v and st is None:
-                st = k
-            elif not v and st is not None:
-                if k - st >= 2:
-                    out.append((st, k - 1))
-                st = None
-        eps = []
-        for a, b in out:
-            ia, ib = I[a], I[b]
-            seg = slice(ia, ib + 1)
-            zc = U.iloc[seg].sum()
-            hm = S.iloc[seg].max()
-            sr = (1 + C.iloc[seg].fillna(0)).prod() - 1
-            alive = C.iloc[seg].notna().any()
-            a5 = (1 + C.iloc[ib + 1: ib + 6].fillna(0)).prod() - 1 if ib + 5 <= last else None
-            zt_ids = sorted([x for x in zc.index if zc[x] > 0], key=lambda x: (-zc[x], -hm[x], -sr[x]))[:25]
-            top = [x for x in sr[alive].sort_values(ascending=False).index[:10]]
-            lay = {}
-            for x in zc.index:
-                if zc[x] > 0:
-                    lay[meta[x].get("l") or "其他"] = lay.get(meta[x].get("l") or "其他", 0) + int(zc[x])
-            st_ = []
-            for x in list(dict.fromkeys(zt_ids + top)):
-                c = meta[x]["c"]
-                sm[c] = [meta[x]["n"], meta[x].get("l") or "", meta[x].get("tier") or ""]
-                st_.append([c, int(zc[x]), int(hm[x]), r1(float(sr[x]) * 100, 1), r1(float(a5[x]) * 100, 1) if a5 is not None else None, 1 if x in top else 0])
-            sv = Sc[a: b + 1]
-            eps.append({"a": dates[ia], "b": dates[ib], "n": b - a + 1, "pk": max(sv) if mode != "cold20" else min(sv), "avg": r1(sum(sv) / len(sv), 0),
-                        "zt": int(zc.sum()), "h": int(hm.max()), "ix": ret(IX, ia - 1, ib), "pl": ret(PL, ia - 1, ib),
-                        "ix5": ret(IX, ib, ib + 5), "ix10": ret(IX, ib, ib + 10), "pl5": ret(PL, ib, ib + 5), "pl10": ret(PL, ib, ib + 10),
-                        "lay": lay, "st": st_})
-        ep[mode] = eps
-    # 条件统计：按当天情绪阶段分组，之后 h 日候选池等权、A股物理AI指数的平均涨跌和上涨概率（样本重叠，仅作参考）
-    lab = lambda v: next(lb for th, lb in MOOD_LABELS if v < th)
-    groups = {lb: [] for _, lb in MOOD_LABELS}
-    groups["全部"] = []
-    for k, i in enumerate(I):
-        if Sc[k] is None:
+    ret = lambda L, a, b: r1((L[b] / L[a] - 1) * 100, 2) if 0 <= a <= b <= last and L[a] and L[b] else None
+    # 切分：下降状态里记最低点；升破 HI 时，从这个最低点开一轮；升温状态里记最高点；跌破 LO 时这一轮的升温结束、进入下一轮的寻底
+    st, low, cur, cyc = "down", 0, None, []
+    for k in range(n):
+        x = E[k]
+        if x is None:
             continue
-        groups[lab(Sc[k])].append(i)
-        groups["全部"].append(i)
-    cond = []
-    for g, ids in groups.items():
-        row = {"g": g, "n": len(ids)}
-        for h in (1, 5, 10, 20):
-            for key, L in (("pl", PL), ("ix", IX)):
-                xs = [ret(L, i, i + h) for i in ids]
-                xs = [x for x in xs if x is not None]
-                row[f"{key}{h}"] = [r1(sum(xs) / len(xs), 2), r1(sum(x > 0 for x in xs) / len(xs) * 100, 0), len(xs)] if xs else None
-        cond.append(row)
-    return {"ok": True, "d": D, "s": Sc, "zt": [allh[i - 1]["zt"] for i in I],
-            "ix": [r1(IX[i], 1) if IX[i] else None for i in I], "pl": [r1(PL[i] / PL[I[0]] * 1000, 1) for i in I],
-            "ep": ep, "sm": sm, "cond": cond, "labels": MOOD_LABELS, "idxName": "A股物理AI指数", "win": win}
+        if st == "down":
+            if E[low] is None or x < E[low]:
+                low = k
+            if x >= CYC_HI:
+                st, cur = "up", {"a": low, "p": k}
+        else:
+            if x > E[cur["p"]]:
+                cur["p"] = k
+            if x <= CYC_LO:
+                st, low = "down", k
+                cyc.append(cur)
+                cur = None
+    if cur:
+        cyc.append(dict(cur, ph="up"))
+    for j, c in enumerate(cyc):
+        c["b"] = cyc[j + 1]["a"] if j + 1 < len(cyc) else n - 1
+        if j + 1 == len(cyc) and "ph" not in c:
+            c["ph"] = "down"   # 最后一轮：还没出现下一次升温，低点未确认
+    sm, out = {}, []
+    H = [int(S.iloc[i].max()) for i in I]
+    for c in cyc:
+        ka, kp, kb = c["a"], c["p"], c["b"]
+        ia, ip, ib = I[ka], I[kp], I[kb]
+        seg = slice(ia + 1, ib + 1)
+        zc, hm = U.iloc[seg].sum(), S.iloc[seg].max()
+        up_r = (1 + C.iloc[ia + 1: ip + 1].fillna(0)).prod() - 1
+        dn_r = (1 + C.iloc[ip + 1: ib + 1].fillna(0)).prod() - 1
+        alive = C.iloc[seg].notna().any()
+        hmax = int(hm.max()) if len(hm) else 0
+        lead = []
+        for x in [x for x in hm.index if hmax > 0 and hm[x] == hmax][:3]:
+            j = int(S.iloc[seg][x].values.argmax()) + ia + 1   # 第一次达到最高板的那天
+            sm[meta[x]["c"]] = [meta[x]["n"], meta[x].get("l") or "", meta[x].get("tier") or ""]
+            lead.append({"c": meta[x]["c"], "d": dates[j], "a5": r1((float((1 + C[x].iloc[j + 1: j + 6].fillna(0)).prod()) - 1) * 100, 1) if j + 5 <= last else None})
+        ids = sorted([x for x in zc.index if zc[x] > 0], key=lambda x: (-zc[x], -hm[x], -up_r[x]))[:15]
+        if len(ids) < 10:
+            ids += [x for x in up_r[alive].sort_values(ascending=False).index if x not in ids][: 10 - len(ids)]
+        lay = {}
+        for x in zc.index:
+            if zc[x] > 0:
+                k_ = meta[x].get("l") or "其他"
+                lay[k_] = lay.get(k_, 0) + int(zc[x])
+        st_ = []
+        for x in ids:
+            sm[meta[x]["c"]] = [meta[x]["n"], meta[x].get("l") or "", meta[x].get("tier") or ""]
+            st_.append([meta[x]["c"], int(zc[x]), int(hm[x]), r1(float(up_r[x]) * 100, 1), r1(float(dn_r[x]) * 100, 1)])
+        zs = [allh[i - 1]["zt"] for i in I[ka + 1: kb + 1]] or [0]
+        km = ka + 1 + zs.index(max(zs)) if kb > ka else ka
+        out.append({"ka": ka, "kp": kp, "kb": kb, "ph": c.get("ph", ""), "up": kp - ka, "dn": kb - kp,
+                    "pkE": r1(E[kp], 0), "pkS": max([x for x in Sc[ka: kb + 1] if x is not None] or [0]),
+                    "ztUp": int(U.iloc[ia + 1: ip + 1].values.sum()), "ztAll": int(zc.sum()), "ztMax": max(zs), "ztMaxD": dates[I[km]],
+                    "h": hmax, "lead": lead, "ixU": ret(IX, ia, ip), "ixD": ret(IX, ip, ib), "plU": ret(PL, ia, ip), "plD": ret(PL, ip, ib),
+                    "p5": ret(IX, ip, ip + 5), "lay": lay, "st": st_})
+    return {"ok": True, "d": [dates[i] for i in I], "s": Sc, "e": [r1(x, 1) if x is not None else None for x in E],
+            "zt": [allh[i - 1]["zt"] for i in I], "h": H, "ix": [r1(IX[i], 1) if IX[i] else None for i in I],
+            "cyc": out, "sm": sm, "hi": CYC_HI, "lo": CYC_LO, "ema": CYC_EMA, "labels": MOOD_LABELS, "idxName": "A股物理AI指数", "win": win}
 
 
 MOVE_TYPES = ["封涨停板", "打开涨停板", "火箭发射", "大笔买入", "高台跳水", "大笔卖出", "封跌停板"]
