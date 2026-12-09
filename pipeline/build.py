@@ -1096,6 +1096,11 @@ def market_mood(pool: list[dict], px: dict, board: list[dict], bench_df: pd.Data
     if len(chg) < 10:
         return {"ok": False}
     C = pd.DataFrame(chg).sort_index()
+    # 行情源盘后更新不同步：最新一天有行情的票不到前 20 日中位数的一半时，视为数据未到齐，先不算这一天
+    cnt = C.notna().sum(axis=1)
+    while len(C) > 21 and cnt.iloc[-1] < 0.5 * cnt.iloc[-21:-1].median():
+        print(f"  ! 情绪：{C.index[-1]} 仅 {int(cnt.iloc[-1])} 只有行情（前 20 日中位 {int(cnt.iloc[-21:-1].median())}），暂不计入")
+        C, cnt = C.iloc[:-1], cnt.iloc[:-1]
     U = pd.DataFrame(up).reindex(C.index).fillna(False).astype(bool)
     T = pd.DataFrame(touch).reindex(C.index).fillna(False).astype(bool)
     D = pd.DataFrame(down).reindex(C.index).fillna(False).astype(bool)

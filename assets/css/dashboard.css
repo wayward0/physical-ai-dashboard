@@ -680,3 +680,15 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 #bt .btn-deep[aria-pressed="true"] { background: var(--blue-wash); }
 @media (max-width: 1100px) { .cyc-grid { grid-template-columns: minmax(0, 1fr); } }
 .bt-key i.k-dot { border-radius: 50%; }
+/* 情绪周期 · 每日记录：固定高度滚动，表头吸顶，按轮分组 */
+.bt-days { max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; overscroll-behavior: contain; }
+.bt-dt th { position: sticky; top: 0; background: var(--surface); z-index: 1; padding-top: 8px; }
+.bt-dt th:first-child, .bt-dt td:first-child { padding-left: 12px; }
+.bt-dt th:last-child, .bt-dt td:last-child { padding-right: 12px; }
+.bt-dt td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
+.bt-dt tr[data-btk] { cursor: pointer; }
+.bt-dt tr.is-sel { background: rgba(42, 98, 184, .06); }
+.bt-dt .bt-s { display: inline-block; min-width: 2em; text-align: right; margin-right: 8px; font-variant-numeric: tabular-nums; }
+.bt-dt .bt-grp td { font-size: 12px; color: var(--ink-3); background: var(--wash); padding-top: 4px; padding-bottom: 4px; }
+.bt-dt th:nth-child(1) { width: 72px; } .bt-dt th:nth-child(2) { width: 130px; } .bt-dt th:nth-child(3) { width: 96px; } .bt-dt th:nth-child(5) { width: 90px; }
+.bt-dt th:nth-child(4), .bt-dt td:nth-child(4) { padding-left: 28px; }
