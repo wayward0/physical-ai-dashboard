@@ -19,13 +19,15 @@ window.PAI_DEEP = function (api) {
   const DEFAULT = { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', key: '', use: 'team' };
   let cfg = Object.assign({}, DEFAULT, store.get(CFG_KEY, {}));
   /* 团队接口：null = 还在检测，false = 连不上，{model, chat, link} = 可用。
-   * 内网地址走看板服务器的 /api/llm；GitHub Pages 等没有服务器的地方走公网转发（Netlify Edge Function，netlify-proxy/），密钥都只在服务端。
-   * 不用 Cloudflare Worker：workers.dev 在国内被屏蔽 */
+   * 内网地址走看板服务器的 /api/llm；GitHub Pages 等没有服务器的地方走公网转发，密钥都只在服务端：
+   * 优先 Cloudflare Worker（worker/，不限时长，但 workers.dev 在国内要开 VPN 才能访问），
+   * 连不上再用 Netlify Edge Function（netlify-proxy/，国内直连可用，但约 60 秒断开一次，靠自动续写接上）。 */
+  const CF = 'https://pai-llm.physical-ai-dash.workers.dev';
   const PROXY = 'https://physical-ai-llm.netlify.app';
   let team = null;
   const useTeam = () => cfg.use !== 'own' && !!team;
-  async function probe(url) {
-    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+  async function probe(url, ms) {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms || 8000);
     try {
       const r = await fetch(url, { cache: 'no-store', signal: ctl.signal });
       return r.ok && /json/.test(r.headers.get('content-type') || '') ? await r.json() : null;
@@ -35,8 +37,10 @@ window.PAI_DEEP = function (api) {
     let j = location.protocol === 'file:' ? null : await probe('api/llm');
     if (j && j.ok) team = { model: j.model, chat: 'api/llm/chat/completions', link: 'api/linkcheck', via: '团队接口' };
     else {
-      j = await probe(PROXY + '/v1/health');
-      team = j && j.ok ? { model: j.model, chat: PROXY + '/v1/chat/completions', link: PROXY + '/linkcheck', via: '团队接口 · 公网转发' } : false;
+      const [c, n] = await Promise.all([probe(CF + '/v1/health', 6000), probe(PROXY + '/v1/health')]);
+      if (c && c.ok) team = { model: c.model, chat: CF + '/v1/chat/completions', link: CF + '/linkcheck', via: '团队接口 · Cloudflare 转发' };
+      else if (n && n.ok) team = { model: n.model, chat: PROXY + '/v1/chat/completions', link: PROXY + '/linkcheck', via: '团队接口 · Netlify 转发', cut: true };
+      else team = false;
     }
     if (root && st.err && /团队接口/.test(st.err)) { st.err = ''; drawOut(); }
   }
@@ -403,15 +407,23 @@ window.PAI_DEEP = function (api) {
   }
 
   /* ───────────── 调用大模型（流式，支持工具调用） ───────────── */
-  async function chat(messages, tools, onText, onThink, signal) {
+  async function chat(messages, tools, onText, onThink, signal, noThink) {
     const tm = useTeam();
     const body = { model: tm ? team.model : cfg.model, messages: messages, temperature: 0.3, stream: true };
     if (tools && tools.length) { body.tools = tools; body.tool_choice = 'auto'; }
-    const res = await fetch(tm ? team.chat : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
-      method: 'POST', signal: signal,
-      headers: tm ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
-      body: JSON.stringify(body)
-    });
+    if (noThink) body.enable_thinking = false;   /* 续写时关掉思考阶段：公网转发单次响应约 60 秒上限，要尽快开始输出 */
+    let res;
+    try {
+      res = await fetch(tm ? team.chat : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
+        method: 'POST', signal: signal,
+        headers: tm ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
+        body: JSON.stringify(body)
+      });
+    } catch (e) {
+      /* 公网转发约 40 秒内没开始响应会断开：交回去重试 */
+      if (e.name !== 'AbortError' && tm && team.cut) return { content: '', calls: [], cut: true };
+      throw e;
+    }
     if (!res.ok) {
       const t = await res.text();
       let msg = t.slice(0, 200);
@@ -419,11 +431,20 @@ window.PAI_DEEP = function (api) {
       throw new Error('接口返回 ' + res.status + '：' + msg);
     }
     const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = '', content = '';
+    let buf = '', content = '', fin = false;
     const calls = [];
     for (;;) {
-      const r = await reader.read();
-      if (r.done) break;
+      let r;
+      try { r = await reader.read(); } catch (e) {
+        /* 连接中途被断开（公网转发的时长上限）：已有内容就交回去续写，没有内容照常报错 */
+        if (e.name !== 'AbortError' && tm && team.cut) return { content: content, calls: calls.filter(Boolean), cut: true };
+        throw e;
+      }
+      if (r.done) {
+        /* 流结束但没收到 finish_reason：也是被转发截断了 */
+        if (!fin && tm && team.cut) return { content: content, calls: calls.filter(Boolean), cut: true };
+        break;
+      }
       buf += dec.decode(r.value, { stream: true });
       let k;
       while ((k = buf.indexOf('\n')) >= 0) {
@@ -434,6 +455,7 @@ window.PAI_DEEP = function (api) {
         if (!data || data === '[DONE]') continue;
         let j;
         try { j = JSON.parse(data); } catch (e) { continue; }
+        if (j.choices && j.choices[0] && j.choices[0].finish_reason) fin = true;
         const d = j.choices && j.choices[0] && j.choices[0].delta;
         if (!d) continue;
         if (d.reasoning_content) onThink();
@@ -548,9 +570,20 @@ window.PAI_DEEP = function (api) {
     const onThink = () => { if (!st.think) { st.think = true; drawOut(); } };
     try {
       let final = '';
+      let prefix = '', more = 0, retry = 0;
       for (let round = 0; round < 6; round++) {
         const last = round === 5;
-        const r = await chat(messages, last ? null : tools, onText, onThink, st.ctrl.signal);
+        const r = await chat(messages, last || prefix ? null : tools, prefix ? t => onText(prefix + t) : onText, onThink, st.ctrl.signal, !!prefix || retry >= 2);
+        if (r.cut) {
+          /* 思考或工具调用阶段被断开：整轮重来（第二次重试起关掉思考）；正文被断开：把已写部分交给模型，让它从断点接着写 */
+          if (r.calls.length || !r.content) { if (++retry > 3) throw new Error('连接多次中断，请稍后重试'); round--; continue; }
+          if (++more > 12) { final = prefix + r.content; break; }
+          prefix += r.content;
+          messages.push({ role: 'assistant', content: r.content });
+          messages.push({ role: 'user', content: '上一条回答因网络中断停在了这里。请从中断处直接接着写，第一个字紧接上文最后一个字，不要重复已写内容，不要加任何说明。' });
+          round--; continue;
+        }
+        if (prefix) { final = prefix + r.content; break; }
         if (r.calls.length && !last) {
           messages.push({ role: 'assistant', content: r.content || '', tool_calls: r.calls });
           r.calls.forEach(c => {
