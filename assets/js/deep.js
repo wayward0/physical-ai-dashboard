@@ -818,6 +818,22 @@ window.PAI_DEEP = function (api) {
   }
   /* 模型输出的是 JSON：边写边把标题、导语、要点和段落抽出来，按文章样子显示 */
   function draftHtml(text) {
+    /* 专题正文用逐行格式（标题：/导语：/## 小节/要点：/段落[引用]：/图[编号｜来源]：），候选、提纲等用 JSON */
+    if (!/^\s*(```(json)?\s*)?[{\[]/.test(text)) {
+      const ls = String(text).split('\n'), n = ls.length;
+      return ls.map((l, k) => {
+        l = l.trim(); if (!l) return '';
+        const caret = k === n - 1 ? '<span class="dp-caret"></span>' : '';
+        let m;
+        if ((m = l.match(/^标题\s*[：:]\s*(.*)/))) return '<h4>' + esc(m[1]) + caret + '</h4>';
+        if ((m = l.match(/^导语\s*[：:]\s*(.*)/))) return '<p><b>' + esc(m[1]) + '</b>' + caret + '</p>';
+        if (/^#/.test(l)) return '<h5>' + esc(l.replace(/^#+\s*/, '')) + caret + '</h5>';
+        if ((m = l.match(/^要点\s*[：:]\s*(.*)/))) return '<p><b>' + esc(m[1]) + '</b>' + caret + '</p>';
+        if (/^图/.test(l)) return '<p class="dp-fig">［图］' + esc(l.replace(/[\[［][^\]］]*[\]］]\s*[：:]?/g, '').replace(/^图\s*/, '').replace(/‖/g, ' ／ ')) + caret + '</p>';
+        if ((m = l.match(/^段落\s*[\[［]([^\]］]*)[\]］]?\s*[：:]?\s*(.*)/))) return '<p>' + esc(m[2]) + ' <sup class="muted">' + esc(m[1].trim().split(/\s+/).length + ' 处引用') + '</sup>' + caret + '</p>';
+        return '<p>' + esc(l) + caret + '</p>';
+      }).join('');
+    }
     const out = [], re = /"(type|title|lead|text|head|why|s21|s22|invest_text)"\s*:\s*"((?:[^"\\]|\\.)*)("?)/g;
     let m, type = '';
     const dec = s => { try { return JSON.parse('"' + s.replace(/\\$/, '') + '"'); } catch (e) { return s; } };
@@ -838,20 +854,25 @@ window.PAI_DEEP = function (api) {
     const t0 = s.t0 ? new Date(s.t0.replace(' ', 'T')).getTime() : 0;
     const pre = box.querySelector('.dp-think pre'), keepT = pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
     const con = box.querySelector('.dp-console'), keepC = !con || con.scrollHeight - con.scrollTop - con.clientHeight < 40;
-    const live = lv.live && !lv.live.done || (lv.live && Date.now() / 1000 - lv.live.t < 30) ? lv.live : null;
-    const writing = live && live.text;
+    const L0 = lv.live && (!lv.live.done || Date.now() / 1000 - lv.live.t < 30) ? lv.live : null;
+    const streams = L0 ? (L0.streams && L0.streams.length ? L0.streams : [L0]).filter(x => x.think || x.text) : [];
+    const words = x => zhLen(draftHtml(x.text || '').replace(/<[^>]+>/g, ''));
     let h = '<div class="dp-run">' + (steps.length ? stepsHtml(steps, Math.min(s.step || 0, steps.length - 1), s.step || 0) : '') +
       '<div class="dp-meter">' + (t0 ? '<span class="dp-clock" data-t0="' + t0 + '">' + mmss(Date.now() - t0) + '</span>' : '') +
-      (writing ? '<span>本篇已写 ' + nfmt(zhLen(draftHtml(live.text).replace(/<[^>]+>/g, ''))) + ' 字</span>' : '') +
+      streams.filter(x => x.text).map(x => '<span>' + esc(x.tag || '') + ' 已写 ' + nfmt(words(x)) + ' 字</span>').join('') +
       '<span class="dp-pulse">' + esc(s.msg || '进行中') + '</span></div></div>';
     if (lv.log && lv.log.length) h += '<details class="dp-logbox" open><summary>运行日志</summary><pre class="dp-console">' + esc(lv.log.slice(-14).join('\n')) + '</pre></details>';
-    if (live && live.think) {
-      const open = wk.thinkOpen != null ? wk.thinkOpen : !writing;
-      h += '<details class="dp-think" data-wkthink' + (open ? ' open' : '') + '><summary>思考过程' + (live.tag ? ' · ' + esc(live.tag) : '') + '<span class="muted">　实时</span></summary><pre>' + esc(live.think.slice(-3000)) + '</pre></details>';
+    if (streams.length) {
+      h += '<div class="dp-streams' + (streams.length > 1 ? ' is-multi' : '') + '">' + streams.map((x, k) => {
+        const open = wk.thinkOpen != null ? wk.thinkOpen : !x.text;
+        return '<div class="dp-draft"><div class="block-h">' + (x.done ? '已完成' : x.text ? '正在撰写' : '正在构思') + (x.tag ? '：' + esc(x.tag) : '') +
+          (x.done ? '' : '<span class="dp-pulse"></span>') + '</div>' +
+          (x.think ? '<details class="dp-think" data-wkthink' + (open ? ' open' : '') + '><summary>思考过程<span class="muted">　' + nfmt(x.think.length) + ' 字</span></summary><pre data-k="' + k + '">' + esc(x.think.slice(-3000)) + '</pre></details>' : '') +
+          (x.text ? '<article class="dp-md' + (x.done ? '' : ' is-live') + '">' + draftHtml(x.text) + '</article>' : '') + '</div>';
+      }).join('') + '</div><p class="note">模型输出实时显示；引用编号和原文截图在写完后自动整理进底稿。</p>';
     }
-    if (writing) h += '<div class="dp-draft"><div class="block-h">正在撰写' + (live.tag ? '：' + esc(live.tag) : '') + '<span class="muted">　模型输出实时显示；引用编号和截图在写完后自动整理</span></div><article class="dp-md is-live">' + draftHtml(live.text) + '</article></div>';
     box.innerHTML = h;
-    const np = box.querySelector('.dp-think pre'); if (np && (keepT || !pre)) np.scrollTop = np.scrollHeight;
+    if (keepT || !pre) box.querySelectorAll('.dp-think pre, .dp-streams .dp-md.is-live').forEach(x => { x.scrollTop = x.scrollHeight; });   /* 跟着最新输出滚动 */
     const nc = box.querySelector('.dp-console'); if (nc && keepC) nc.scrollTop = nc.scrollHeight;
   }
   const FILE_META = f => /数据底稿/.test(f) ? ['XLSX', '数据底稿', '第 3 部分行情数据，Excel 原生图表'] : /底稿/.test(f) ? ['XLSX', '文字图片底稿', '专题上下篇引用的公开资料，按引用顺序“链接 + 原文截图”；另附本周日报截图'] : ['DOCX', 'Word 周报', '团队模板：封面、目录、正文 1–7 部分'];
@@ -887,7 +908,7 @@ window.PAI_DEEP = function (api) {
     h += sec('2', '选择本周专题', tb, pBtn);
     // 3 生成与下载
     let gb = '<div class="filters"><div class="f-group"><button type="button" class="btn-primary" data-wk="write"' + (running || wk.busy || !wk.pick || !themes.length ? ' disabled' : '') + '>' + (w && w.files.some(f => /docx$/.test(f.name)) ? '按所选专题重新生成' : '按所选专题生成周报') + '</button></div>' +
-      '<span class="muted dp-span">约 15–30 分钟：检索公开资料 → 撰写专题上下篇 → 提炼本周观点 → 截取原文证据 → 整理底稿 → 生成 Word</span></div>';
+      '<span class="muted dp-span">约 5–8 分钟：检索公开资料 → 撰写专题上下篇 → 提炼本周观点 → 截取原文证据 → 整理底稿 → 生成 Word</span></div>';
     if (running) gb += '<div id="wk-live" class="wk-live"></div>';
     else if (st0.stage === 'error') gb += '<p class="dp-err">' + esc(st0.msg || '出错') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
     else if (st0.stage === 'done') gb += '<p class="dp-ok">✓ ' + esc(st0.msg) + (st0.theme ? '：' + esc(st0.theme) : '') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';

@@ -17,7 +17,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -57,29 +59,43 @@ def status(wdir: Path, **kw):
     f.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
 
 
-LIVE: dict = {"file": None, "tag": ""}   # 写作过程实时落盘，内网页面轮询显示
+LIVE: dict = {"file": None, "streams": {}}   # 写作过程实时落盘（可多路并行），内网页面轮询显示
+LIVE_LOCK = threading.Lock()
 
 
 def live_to(wdir: Path | None, tag: str = ""):
-    LIVE["file"] = (wdir / "work" / "live.json") if wdir else None
-    LIVE["tag"] = tag
+    """切换到新阶段：清空实时内容。tag 仅作兼容，实际按每次 llm(tag=...) 分路记录。"""
+    with LIVE_LOCK:
+        LIVE["file"] = (wdir / "work" / "live.json") if wdir else None
+        LIVE["streams"] = {}
+        _live_write()
+
+
+def _live_write():
     if LIVE["file"]:
         LIVE["file"].parent.mkdir(parents=True, exist_ok=True)
-        LIVE["file"].write_text(json.dumps({"tag": tag, "think": "", "text": "", "t": time.time()}, ensure_ascii=False), encoding="utf-8")
-
-
-def _live_dump(think: list, out: list, done=False):
-    if LIVE["file"]:
-        d = {"tag": LIVE["tag"], "think": "".join(think)[-4000:], "text": "".join(out)[-60000:], "done": done, "t": time.time()}
-        tmp = LIVE["file"].with_suffix(".tmp")
+        order = ["专题候选", "自定义专题", "专题提纲", "专题上篇", "专题下篇", "本周观点与投资建议"]
+        ss = sorted((dict(tag=k, **v) for k, v in LIVE["streams"].items()), key=lambda x: order.index(x["tag"]) if x["tag"] in order else 99)
+        first = ss[0] if ss else {"tag": "", "think": "", "text": "", "done": False}
+        d = {"streams": ss, "tag": first["tag"], "think": first["think"], "text": first["text"], "done": all(x["done"] for x in ss) if ss else False, "t": time.time()}
+        tmp = LIVE["file"].with_suffix(f".{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
         tmp.replace(LIVE["file"])
 
 
-def llm(prompt: str, system: str = "", think: bool = True, tries: int = 3) -> str:
-    """流式调用（百炼的思考模式只支持流式），拼出完整回答；过程每秒写进 work/live.json。"""
+def _live_dump(tag: str, think: list, out: list, done=False):
+    with LIVE_LOCK:
+        LIVE["streams"][tag] = {"think": "".join(think)[-4000:], "text": "".join(out)[-60000:], "done": done}
+        _live_write()
+
+
+def llm(prompt: str, system: str = "", think: bool = True, tries: int = 3, budget: int | None = None, tag: str = "") -> str:
+    """流式调用（百炼的思考模式只支持流式），拼出完整回答；过程每秒写进 work/live.json。
+    budget：思考长度上限（token），限制模型在开始写之前想太久；tag：实时显示里这一路的名字。"""
     body = {"model": MAX, "stream": True, "enable_thinking": think, "temperature": 0.4,
             "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]}
+    if think and budget:
+        body["thinking_budget"] = budget
     for k in range(tries):
         try:
             req = urllib.request.Request(BASE.rstrip("/") + "/chat/completions", data=json.dumps(body).encode("utf-8"),
@@ -96,9 +112,9 @@ def llm(prompt: str, system: str = "", think: bool = True, tries: int = 3) -> st
                         th.append(dl.get("reasoning_content") or "")
                         out.append(dl.get("content") or "")
                     if time.time() - last > 1:
-                        _live_dump(th, out)
+                        _live_dump(tag, th, out)
                         last = time.time()
-            _live_dump(th, out, True)
+            _live_dump(tag, th, out, True)
             return "".join(out)
         except Exception as e:
             log("模型调用失败", type(e).__name__, str(e)[:120])
@@ -168,7 +184,7 @@ def material(date: dt.date) -> tuple[str, dict]:
 
 
 P_STEPS = ["读取本周素材", "模型提出候选"]
-W_STEPS = ["拟定检索词", "检索公开资料", "提取原文段落", "撰写专题上篇", "撰写专题下篇", "提炼观点与建议", "截取原文证据", "整理底稿", "生成 Word"]
+W_STEPS = ["拟定检索词", "检索公开资料", "提取原文段落", "拟定专题提纲", "撰写专题上下篇", "提炼观点与建议", "截取原文证据", "整理底稿", "生成 Word"]
 PART = {1: "专题上篇", 2: "专题下篇"}
 
 
@@ -180,8 +196,8 @@ def propose(date: dt.date):
     pool = "、".join(sorted({p["n"] for p in L["pool"] if p.get("m") == "A股" or re.fullmatch(r"\d{6}", str(p.get("c", "")))}))
     days = week_days(date)
     status(wdir, msg="模型正在提出 3 个专题候选", step=1)
-    live_to(wdir, "专题候选")
-    out = jparse(llm(PROPOSE.format(w0=days[0], w1=days[-1], pool=pool, material=mat[:60000])))
+    live_to(wdir)
+    out = ask_json(PROPOSE.format(w0=days[0], w1=days[-1], pool=pool, material=mat[:60000]), budget=3000, tag="专题候选")
     names = {p["n"] for p in L["pool"]}
     for t in out["themes"]:
         for k in ("s21", "s22"):
@@ -278,21 +294,39 @@ def digest(srcs: list[dict], words: list[str], cap: int = 2600) -> str:
 
 
 # ───────────── 写作 ─────────────
+OUTLINE = """你是华西证券计算机行业分析师，本周行业周报专题是「{title}」，分上下两篇（2.1、2.2）。
+上篇方向：{s21}
+下篇方向：{s22}
+请先通读下面的资料，为两篇定好提纲，保证两篇分工清楚、内容不重复，每个小节都有资料支撑。
+只输出 JSON：
+{{"s1":{{"title":"上篇标题（10~22 字，观点句）","lead":"导语要点（一句话）","subs":[{{"title":"2.1.1 小节标题","points":["要点句1","要点句2"],"sources":["S3","S7"]}}]}},
+ "s2":{{"title":"下篇标题","lead":"导语要点","subs":[{{"title":"2.2.1 小节标题","points":["…"],"sources":["…"]}}]}}}}
+每篇 2~3 个小节；sources 写这一小节要用的资料编号（S 开头）。
+
+资料：
+{digest}"""
+
 WRITE = """你是华西证券计算机行业分析师，正在写本周行业周报的专题「{title}」中的第 {no} 节。
-本节主题：{brief}
+本节提纲（标题、小节可以微调措辞，但不要偏离）：
+{plan}
+另一节的提纲（只用来避免重复，不要写它的内容）：
 {other}
 写作要求：
-1. 篇幅 2500~3200 字，结构：节标题（10~22 字，观点句）→ 一段导语（加粗，2~3 句，概括本节结论）→ 2~3 个小节（小节标题形如“2.{n}.1 xxx”）→ 每个小节下若干“要点句”（加粗的一句话观点）+ 正文段落。
+1. 篇幅 2800~3300 字（约 4 页），这是硬性要求：3 个小节，每个小节 1~2 句要点 + 4~5 个正文段落，每段 180~260 字，把资料里的数据、时间、公司动作和背景写充分。结构：节标题（10~22 字，观点句）→ 一段导语（加粗，2~3 句，概括本节结论）→ 2~3 个小节（小节标题形如“2.{n}.1 xxx”）→ 每个小节下若干“要点句”（加粗的一句话观点）+ 正文段落。
 2. 只能使用下面资料里的事实和数据。每个正文段落必须用 cite 列出它用到的资料段落编号（如 "S3-P4"），一段可引用多个；没有资料支撑的事实不要写。可以有分析和判断，但数字、日期、公司动作必须来自资料。
 3. 不要写“据××报道”“××月××日消息”，直接陈述事实；口吻同券商研报，客观、简练。
 4. 插图：从资料的图片（如 "S5-I2"）里挑 2~4 张和正文紧密相关的（产品图、数据图、架构图、现场图），放在相关段落后面；不要用股价 K 线图、行情截图、广告和人物头像。可以两张并排（items 放两张）。图标题要写清内容，src 写资料媒体名。
-5. 文字里不要用 Markdown 符号（** # 等），加粗由 type 决定。
-6. 输出 JSON，不要别的文字：
-{{"title":"节标题","lead":"导语","subs":[{{"title":"2.{n}.1 小节标题","blocks":[
- {{"type":"point","text":"要点句"}},
- {{"type":"para","text":"正文段落","cite":["S3-P4","S3-P5"]}},
- {{"type":"figure","items":[{{"title":"图标题","img":"S5-I2","src":"媒体名"}}]}}
-]}}]}}
+5. 文字里不要用 ** 等加粗符号。
+6. 按下面的逐行格式输出，每行一个元素，不要输出别的说明，不要用 JSON：
+标题：节标题
+导语：导语文字
+## 2.{n}.1 小节标题
+要点：要点句
+段落[S3-P4 S3-P5]：正文段落（方括号里是本段引用的资料段落编号，用空格隔开）
+图[S5-I2｜媒体名]：图标题
+图[S5-I2｜媒体名]：图标题 ‖ [S6-I1｜媒体名]：图标题（两张并排时用 ‖ 隔开）
+## 2.{n}.2 小节标题
+……
 
 资料：
 {digest}"""
@@ -307,6 +341,59 @@ SUMMARY = """下面是本周行业周报专题「{title}」的 2.1、2.2 两节�
 
 正文：
 {body}"""
+
+
+def parse_sec(txt: str) -> dict:
+    """解析逐行格式的正文（比 JSON 稳：个别引号、括号写错不会整篇失败）。"""
+    sec = {"title": "", "lead": "", "subs": []}
+    cur = None
+
+    def sub():
+        nonlocal cur
+        if cur is None:
+            cur = {"title": "", "blocks": []}
+            sec["subs"].append(cur)
+        return cur
+    for line in txt.splitlines():
+        l = line.strip().strip("`").strip()
+        if not l or l.startswith("……"):
+            continue
+        if re.match(r"^标题\s*[：:]", l):
+            sec["title"] = re.sub(r"^标题\s*[：:]\s*", "", l)
+        elif re.match(r"^导语\s*[：:]", l):
+            sec["lead"] = re.sub(r"^导语\s*[：:]\s*", "", l)
+        elif l.startswith("#"):
+            cur = {"title": l.lstrip("#").strip(), "blocks": []}
+            sec["subs"].append(cur)
+        elif re.match(r"^要点\s*[：:]", l):
+            sub()["blocks"].append({"type": "point", "text": re.sub(r"^要点\s*[：:]\s*", "", l)})
+        elif l.startswith("图"):
+            items = [{"img": a, "src": b.strip(), "title": c.strip(" ：:")}
+                     for a, b, c in re.findall(r"[\[［](S\d+-I\d+)\s*[|｜]?\s*([^\]］]*)[\]］]\s*[：:]?\s*([^‖\[［]+)", l)]
+            if items:
+                sub()["blocks"].append({"type": "figure", "items": items})
+        else:
+            m = re.match(r"^段落\s*[\[［]([^\]］]*)[\]］]\s*[：:]?\s*(.+)$", l)
+            if m:
+                cite, text = re.findall(r"S\d+-P\d+", m.group(1)), m.group(2)
+            else:   # 没按格式写的段落：从文中抽引用编号
+                text = re.sub(r"^段落\s*[：:]\s*", "", l)
+                cite = re.findall(r"S\d+-P\d+", text)
+                text = re.sub(r"[（(\[［]?\s*(?:S\d+-P\d+[\s,，、]*)+[）)\]］]?", "", text).strip()
+            if text:
+                sub()["blocks"].append({"type": "para", "text": text, "cite": cite})
+    return sec
+
+
+def ask_json(prompt: str, tries: int = 3, **kw):
+    """要求 JSON 的调用：解析失败就重试（短 JSON 偶尔也会多一个引号）。"""
+    for k in range(tries):
+        txt = llm(prompt, **kw)
+        try:
+            return jparse(txt)
+        except (ValueError, json.JSONDecodeError) as e:
+            log("JSON 解析失败，重试", type(e).__name__, str(e)[:80])
+    raise RuntimeError("模型连续返回格式不对的结果")
 
 
 def unmd(x):
@@ -359,10 +446,10 @@ def write(date: dt.date, pick: int | None, custom: str | None):
     live_to(wdir, "")
     if custom:
         status(wdir, stage="write", msg="正在为自定义主题拟定提纲和检索词", theme=custom)
-        live_to(wdir, "自定义主题提纲")
-        t = jparse(llm(f"本周计算机行业周报专题题目是「{custom}」。只输出 JSON："
+        live_to(wdir)
+        t = ask_json((f"本周计算机行业周报专题题目是「{custom}」。只输出 JSON："
                        '{"title":"周报标题（8~16 字，两个短语逗号隔开）","s21":"2.1 节标题与要点","s22":"2.2 节标题与要点",'
-                       '"keywords":["4~6 个中文检索词"],"stocks":[]}', think=False))
+                       '"keywords":["4~6 个中文检索词"],"stocks":[]}'), think=False, tag="自定义专题")
         t["stocks"] = []
     else:
         t = json.loads((wdir / "themes.json").read_text(encoding="utf-8"))["themes"][pick - 1]
@@ -386,26 +473,64 @@ def write(date: dt.date, pick: int | None, custom: str | None):
     ids = {f"{s['id']}-P{b['i']}": (s, b) for s in srcs for b in s["blocks"]}
     ids.update({f"{s['id']}-I{im['i']}": (s, im) for s in srcs for im in s["images"]})
 
-    secs = []
-    for n, brief in ((1, t["s21"]), (2, t["s22"])):
-        status(wdir, msg=f"正在撰写{PART[n]}：{re.split(r'[：:]', brief)[0][:24]}（依据 {len(srcs)} 篇资料）", step=2 + n)
-        live_to(wdir, PART[n])
-        other = f"上一节（2.1）已写内容的标题和导语：{secs[0]['title']}；{secs[0].get('lead', '')}。本节不要重复。" if secs else ""
+    # 先定提纲（两篇分工、各用哪些资料），再两篇同时撰写——比先写上篇再写下篇快一倍
+    status(wdir, msg=f"正在通读 {len(srcs)} 篇资料，拟定上下篇提纲", step=3)
+    live_to(wdir)
+    ol = unmd(ask_json(OUTLINE.format(title=t["title"], s21=t["s21"], s22=t["s22"], digest=dig), budget=2500, tag="专题提纲"))
+    log("提纲", ol["s1"]["title"], "|", ol["s2"]["title"])
+    by_id = {x["id"]: x for x in srcs}
+
+    def plan_txt(o):
+        return "\n".join([o["title"], "导语：" + o.get("lead", "")] + [f"{u['title']}：{'；'.join(u.get('points', []))}（资料 {'、'.join(u.get('sources', []))}）" for u in o.get("subs", [])])
+
+    def one(n: int):
+        o, other = ol[f"s{n}"], ol[f"s{3 - n}"]
+        use = [by_id[i] for u in o.get("subs", []) for i in u.get("sources", []) if i in by_id]
+        use = list(dict.fromkeys(x["id"] for x in use))
+        sub_srcs = [by_id[i] for i in use]
+        if len(sub_srcs) < 6:   # 提纲给的资料太少就补上其余资料，保证写得出来
+            sub_srcs += [x for x in srcs if x["id"] not in use][:6 - len(sub_srcs)]
+        d = digest(sub_srcs, words, cap=3200)
         for attempt in range(2):
-            sec = unmd(jparse(llm(WRITE.format(title=t["title"], no=f"2.{n}", n=n, brief=brief, other=other, digest=dig))))
+            sec = unmd(parse_sec(llm(WRITE.format(title=t["title"], no=f"2.{n}", n=n, plan=plan_txt(o), other=plan_txt(other), digest=d),
+                                     budget=1200, tag=PART[n])))
+            sec["title"] = sec["title"] or o["title"]
             probs = check(sec, ids)
             log(PART[n], sec["title"], chars(sec), "字", f"无引用段落 {len(probs)}")
-            if chars(sec) >= 1800:
+            if chars(sec) >= 2300:
                 break
-        # 没有引用的段落删掉（底稿要求每段可追溯）
-        for sub in sec["subs"]:
+            log(PART[n], "篇幅不足，重写")
+        for sub in sec["subs"]:   # 没有引用的段落删掉（底稿要求每段可追溯）
             sub["blocks"] = [b for b in sub["blocks"] if b["type"] != "para" or b["cite"]]
-        secs.append(sec)
+        return sec
+
+    status(wdir, msg=f"正在同时撰写上篇「{ol['s1']['title']}」和下篇「{ol['s2']['title']}」", step=4)
+    live_to(wdir)
+    with ThreadPoolExecutor(2) as ex:
+        secs = list(ex.map(one, (1, 2)))
+    # 同一张图全文只用一次；漏写的图标题用原网页的图片说明（没有就用文章标题）补上
+    seen = set()
+    for sec in secs:
+        for sub in sec["subs"]:
+            for b in sub["blocks"]:
+                if b["type"] == "figure":
+                    keep = []
+                    for it in b["items"]:
+                        if it["img"] in seen:
+                            continue
+                        seen.add(it["img"])
+                        if not it.get("title"):
+                            src, im = ids[it["img"]]
+                            cap = (im.get("caption") or "").strip()
+                            it["title"] = cap if len(cap) >= 4 and not re.search(r"K图|行情|广告", cap) else src["title"][:30]
+                        keep.append(it)
+                    b["items"] = keep
+            sub["blocks"] = [b for b in sub["blocks"] if b["type"] != "figure" or b["items"]]
 
     status(wdir, msg="正在提炼本周观点和投资建议", step=5)
-    live_to(wdir, "本周观点与投资建议")
+    live_to(wdir)
     body = "\n\n".join(flat(s) for s in secs)
-    sm = unmd(jparse(llm(SUMMARY.format(title=t["title"], k=2, stocks="、".join(t["stocks"]), body=body))))
+    sm = unmd(ask_json(SUMMARY.format(title=t["title"], k=2, stocks="、".join(t["stocks"]), body=body), think=False, tag="本周观点与投资建议"))
     names = set(t["stocks"])
     invest = []
     for g, ns in sm["invest"]:

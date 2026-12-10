@@ -82,22 +82,32 @@ async function open(ctx, url) {
   return p;
 }
 
+/* 同时开 N 个标签页处理，结果按输入顺序返回（网页等待时间占大头，并行能省 3/4 的时间） */
+const N = +(process.env.PAI_TABS || 4);
+async function pool(items, fn) {
+  const out = new Array(items.length);
+  let k = 0;
+  await Promise.all(Array.from({ length: Math.min(N, items.length) }, async () => {
+    while (k < items.length) { const i = k++; out[i] = await fn(items[i]); }
+  }));
+  return out;
+}
+
 async function extract(list, out) {
   const browser = await chromium.launch({ executablePath: EXE, env: Object.assign({}, process.env, { LD_LIBRARY_PATH: LIBS }) });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1600 }, locale: 'zh-CN', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0 Safari/537.36' });
-  const res = [];
-  for (const s of list) {
+  const res = await pool(list, async s => {
+    let p = null;
     try {
-      const p = await open(ctx, s.url);
+      p = await open(ctx, s.url);
       const r = await p.evaluate(tag);
-      res.push(Object.assign({ id: s.id, url: s.url, ok: r.blocks.reduce((t, b) => t + b.text.length, 0) >= 150 }, r));
-      await p.close();
       console.log('  ' + s.id + ' 段落 ' + r.blocks.length + ' 图片 ' + r.images.length + ' ' + r.title.slice(0, 30));
+      return Object.assign({ id: s.id, url: s.url, ok: r.blocks.reduce((t, b) => t + b.text.length, 0) >= 150 }, r);
     } catch (e) {
-      res.push({ id: s.id, url: s.url, ok: false, error: e.message.slice(0, 200) });
       console.log('  ' + s.id + ' 打不开：' + e.message.slice(0, 80));
-    }
-  }
+      return { id: s.id, url: s.url, ok: false, error: e.message.slice(0, 200) };
+    } finally { if (p) await p.close().catch(() => {}); }
+  });
   fs.writeFileSync(out, JSON.stringify(res, null, 1));
   await browser.close();
 }
@@ -106,11 +116,11 @@ async function shoot(plan, dir) {
   fs.mkdirSync(dir, { recursive: true });
   const browser = await chromium.launch({ executablePath: EXE, env: Object.assign({}, process.env, { LD_LIBRARY_PATH: LIBS }) });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1600 }, deviceScaleFactor: 1.5, locale: 'zh-CN', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0 Safari/537.36' });
-  const done = [];
-  for (const s of plan) {
+  const done = await pool(plan, async s => {
     const item = { id: s.id, url: s.url, blocks: [], images: [], errors: [] };
+    let p = null;
     try {
-      const p = await open(ctx, s.url);
+      p = await open(ctx, s.url);
       await p.evaluate(tag);
       for (const grp of s.blocks || []) {
         await p.evaluate(unclutter);   // 弹窗可能定时出现，每张截图前都清一次
@@ -136,11 +146,11 @@ async function shoot(plan, dir) {
         await h.screenshot({ path: f });
         item.images.push({ idx: i, file: f });
       }
-      await p.close();
     } catch (e) { item.errors.push(e.message.slice(0, 200)); }
+    finally { if (p) await p.close().catch(() => {}); }
     console.log('  ' + s.id + ' 段落截图 ' + item.blocks.length + ' 图片 ' + item.images.length + (item.errors.length ? ' 问题：' + item.errors.join('；') : ''));
-    done.push(item);
-  }
+    return item;
+  });
   fs.writeFileSync(path.join(dir, 'shots.json'), JSON.stringify(done, null, 1));
   await browser.close();
 }
