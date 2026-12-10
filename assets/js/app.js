@@ -1719,9 +1719,9 @@
       card({ title: '新闻入选记录', sub: '近 7 天全部入选新闻，含原文链接', body: newsTbl }) +
       card({ title: '估值口径', body: valTbl }) +
       card({ title: '事件热度口径与接入状态', body: heat }) +
-      (DEEP ? card({ title: '深度分析提示词', sub: '两层：系统提示词（所有分析共用）+ 用户提示词（公司深度分析、事件反应分析）；下面的用户提示词以一家公司为例填好了数据', body: (() => {
+      (DEEP ? card({ title: '深度分析提示词', sub: '两层：系统提示词（所有报告共用）+ 用户提示词（按报告类型生成）；下面的用户提示词以一家公司为例填好了数据', body: (() => {
         const pr = DEEP.prompts(), pre = (h, t) => '<div class="block"><div class="block-h">' + h + '</div><pre class="dp-pre">' + esc(t) + '</pre></div>';
-        return pre('系统提示词（{context} 填当前页面上下文）', pr.system) + pre('用户提示词 ①：公司深度分析', pr.company) + pre('用户提示词 ②：事件反应分析', pr.event) +
+        return pre('系统提示词（{context} 填当前页面上下文）', pr.system) + pr.list.map(x => pre(x[0], x[1])).join('') +
           '<div class="block"><div class="block-h">模型可调用的工具（查询看板数据）</div><ul class="rules">' + pr.tools.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div>';
       })() }) : '') +
       '</div>';

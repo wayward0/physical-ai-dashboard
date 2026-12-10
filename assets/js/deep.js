@@ -1,8 +1,10 @@
 /* 物理AI行业看板 · 深度分析
  * 默认用团队接口：在内网地址打开时，请求发给看板服务器的 /api/llm，由服务器带上团队的百炼密钥转发（密钥不下发到浏览器）。
  * 连不上团队接口时（例如 GitHub Pages），改用自己的 API key，浏览器直接调用 OpenAI 兼容接口。
- * 提示词分两层：系统提示词（五维投研框架 + 硬性规则，所有分析共用）+ 用户提示词（公司深度分析 / 事件反应分析两份）。
+ * 报告类型：深度（公司 / 行业，可选突出重点）、快报（公司 / 行业）、入池报告（公司）、日报、周报。
+ * 提示词分两层：系统提示词（硬性规则 + 来源规则，所有报告共用）+ 用户提示词（按报告类型生成）。
  * 模型可调用的“工具”是对看板数据（window.LIVE）的本地查询，不访问外部数据源。
+ * 日报 / 周报：素材只有新闻、公司公告和事件（不含券商研报），每段附来源链接；生成后只保留看板素材里的链接，并由内网服务器（/api/linkcheck）检查能否打开。
  * 自己的 API key 只保存在本机浏览器（localStorage），只发送给用户填写的接口地址。
  * 由 app.js 在初始化时调用 window.PAI_DEEP(api)。
  */
@@ -28,7 +30,7 @@ window.PAI_DEEP = function (api) {
         team = j && j.ok ? { model: j.model } : false;
       } catch (e) { team = false; }
     }
-    if (root) { drawCfg(); if (st.err && /API key/.test(st.err)) { st.err = ''; drawOut(); } }
+    if (root && st.err && /团队接口/.test(st.err)) { st.err = ''; drawOut(); }
   }
 
   /* ───────────── 看板数据查询 ───────────── */
@@ -125,11 +127,98 @@ window.PAI_DEEP = function (api) {
       说明: '只有近 7 天的入选新闻；没有研报和公告原文'
     };
   }
+  /* 以下查询供深度 / 快报 / 入池报告使用：公告、技术链、行业、近期事件；日报周报的素材见 sources() */
+  const bjYmd = n => new Date(Date.now() + 8 * 36e5 - (n || 0) * 864e5).toISOString().slice(0, 10);
+  const shiftDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const SEGS = ['算力', '数据', '仿真', '传感器', '本体', '应用'];
+  const NOTICES = () => (L.research && L.research.notices) || [];
+  function notices(name) {
+    const i = findCo(name), n = i < 0 ? String(name || '') : L.pool[i].n;
+    const xs = NOTICES().filter(x => x.co === n || x.title.indexOf(n) > -1);
+    return xs.length ? xs.map(x => ({ 时间: x.t.slice(0, 10), 公司: x.co, 类型: x.kind, 标题: x.title, 相关段落: x.summary }))
+      : { 结果: '看板近 90 天的公告与调研纪要里没有提到' + n + '的物理AI相关段落（看板只收录提到物理AI主题的段落）' };
+  }
+  const techCo = q => {
+    q = String(q || '').trim();
+    if (!q) return null;
+    return ((L.tech && L.tech.companies) || []).find(c => c.co === q || q.indexOf(c.co) > -1 || (c.full || '').toLowerCase().indexOf(q.toLowerCase()) > -1);
+  };
+  function tech(name) {
+    const i = findCo(name), p = i < 0 ? null : L.pool[i], c = techCo(p ? p.n : name);
+    if (!c) return {
+      结果: '看板技术链只整理了重点公司（' + ((L.tech && L.tech.companies) || []).map(x => x.co).join('、') + '）的技术节点，没有' + (p ? p.n : name) + '。',
+      看板里的业务描述: p ? p.why : undefined, 股票池分类: p ? p.segs : undefined
+    };
+    return {
+      公司: c.full || c.co, 产品线: c.products, 技术路线: c.routes, 产品形态: c.product, 产业链布局: c.chain, 合作方: c.partners,
+      关键节点: (c.nodes || []).slice(-25).map(n => ({ 日期: n.d, 节点: n.n, 路线: n.route, 阶段: n.stage, 要点: n.p, 出处: n.src }))
+    };
+  }
+  function techRoutes() {
+    const t = L.tech || { routes: [], stages: [], companies: [] };
+    return {
+      技术路线: t.routes, 阶段划分: t.stages,
+      重点公司布局: t.companies.map(c => ({ 公司: c.co, 地区: c.region, 路线: c.routes, 阶段: c.product && c.product.stage, 开源: c.product && c.product.open, 商业模式: c.product && c.product.money,
+        近一年节点: (c.nodes || []).filter(n => n.d >= bjYmd(365)).map(n => n.d + ' ' + n.n + '（' + n.stage + '）') }))
+    };
+  }
+  function industry(name) {
+    name = String(name || '').replace(/（.*?）|\(.*?\)/g, '').replace(/^产业链\s*·\s*/, '').trim();
+    if (['世界模型', '物理AI', '机器人'].indexOf(name) > -1) return {
+      主题: name,
+      各市场指数: ['A股', '港股', '美股', '全球'].map(m => { const y = Object.assign({}, indexInfo(name, m)); if (y.成分) y.成分 = y.成分.slice(0, 15); delete y.观察池; return y; })
+    };
+    if (SEGS.indexOf(name) > -1) {
+      const ps = L.pool.filter(p => p.l === name);
+      return {
+        产业链环节: name, 标的数: ps.length, 核心成分数: ps.filter(p => p.tier === 'core').length,
+        代表标的: ps.filter(p => p.tier === 'core' || p.show).slice(0, 25).map(p => ({ 公司: p.n, 代码: p.c, 市场: p.m, 分层: p.tier === 'core' ? '核心' : '观察池',
+          '最新涨跌%': p.last ? p.last.chg : null, '近一月%': p.last ? p.last.m1 : null, '年初至今%': p.last ? p.last.ytd : null, 业务: p.why })),
+        重点公司布局: ((L.tech && L.tech.companies) || []).filter(c => c.chain && c.chain[name]).map(c => ({ 公司: c.co, 布局: c.chain[name] }))
+      };
+    }
+    return { 错误: '可选：物理AI / 世界模型 / 机器人，或产业链环节 ' + SEGS.join(' / ') };
+  }
+  function recent(days, kw) {
+    const from = bjYmd(days || 90), hit = s => !kw || String(s || '').indexOf(kw) > -1;
+    const evs = L.events.map(e => ({ e: e, pass: true })).concat((L.evx || []).map(e => ({ e: e, pass: false })))
+      .filter(x => x.e.d >= from && (hit(x.e.name) || hit(x.e.co))).sort((a, b) => (a.e.d < b.e.d ? 1 : -1));
+    return {
+      事件: evs.slice(0, 30).map(x => ({ 日期: x.e.d, 事件: x.e.name, 发起方: x.e.co, 类型: x.e.type, 级别: x.e.grade, 市场反应: x.pass ? '明显（通过筛选）' : '不明显' })),
+      催化日历: L.calendar.filter(c => hit(c.title) || hit(c.co)).map(c => ({ 时间: c.label, 地区: c.region, 类型: c.type, 内容: c.title })),
+      近7天新闻: L.news.filter(n => hit(n.title) || (n.tk || []).some(hit)).slice(0, 20).map(n => ({ 时间: n.t, 标题: n.title, 来源: n.src }))
+    };
+  }
+  /* 日报 / 周报的素材：只有新闻、公司公告和事件，带原文链接；不含任何券商研报 */
+  const NOT_NEWS = n => /F10/.test(n.src || '') || /basic\.10jqka\.com\.cn/.test(n.url || '');   /* 同花顺 F10 是资料页，不是新闻 */
+  const BROKER = x => /证券|证券股份有限公司|核查意见|保荐|研究所/.test(x.title || '');           /* 券商出具的文件不作为素材 */
+  function sources(from, to) {
+    const inR = t => t.slice(0, 10) >= from && t.slice(0, 10) <= to;
+    const T = L.tape && L.tape.ok ? L.tape : null, td = T && (T.asOf === to ? T.today : T.days && T.days[to] && T.days[to].today);
+    return {
+      时间范围: from === to ? from : from + ' 至 ' + to,
+      新闻: L.news.filter(n => inR(n.t) && n.url && !NOT_NEWS(n)).map(n => ({ 时间: n.t, 标题: n.title, 中文: n.zh || undefined, 媒体: n.src, 地区: n.region, 类别: n.tag, 关联标的: n.tk && n.tk.length ? n.tk : undefined, 链接: n.url })),
+      公司公告与调研: NOTICES().filter(x => inR(x.t) && x.url && !BROKER(x)).map(x => ({ 时间: x.t.slice(0, 10), 公司: x.co, 类型: x.kind, 标题: x.title, 相关段落: x.summary, 链接: x.url })),
+      事件: L.events.concat(L.evx || []).filter(e => e.d >= from && e.d <= to).map(e => ({ 日期: e.d, 事件: e.name, 发起方: e.co, 类型: e.type, 链接: e.url || '（无链接，不能作为引用来源）' })),
+      看板行情: {
+        说明: '看板计算的行情数据，引用时注明（数据：看板行情），不需要链接',
+        指数: L.board.filter(b => b.level != null).map(b => ({ 指数: b.name, '最新日涨跌%': b.day, '近一月%': b.m1, '年初至今%': b.ytd, 截至: b.asOf })),
+        候选池A股当日盘面: td ? { 日期: to, 上涨: td.adv, 下跌: td.dec, '平均涨跌%': td.avg, 涨停: td.zt, 炸板: td.zb, 跌停: td.dt, 情绪: td.label, 情绪分: td.score } : '该日没有盘面数据'
+      },
+      接下来的催化: L.calendar.filter(c => c.when >= to).slice(0, 8).map(c => ({ 时间: c.label, 地区: c.region, 类型: c.type, 内容: c.title, 是否确定: c.sure ? '确定' : '预计' })),
+      说明: '只能引用以上条目；引用新闻、公告、事件时必须附它的“链接”原样；没有链接的内容不能作为引用来源。看板没有咨询机构报告原文。'
+    };
+  }
   const TOOLS = [
     { type: 'function', function: { name: 'query_company', description: '查询看板标的池里一家公司的全部数据：估值、财务、物理AI业务纯度、所属指数表现、历史事件后的反应、近 7 天相关新闻。也可用来查同业公司做对比。', parameters: { type: 'object', properties: { name: { type: 'string', description: '公司名或代码，如 宇树科技、688017、NVDA、02432' } }, required: ['name'] } } },
     { type: 'function', function: { name: 'query_index', description: '查询看板的一个指数：点位与涨跌、估值位置、全部成分的涨跌和估值。用于判断板块强弱和同业对比。', parameters: { type: 'object', properties: { theme: { type: 'string', enum: ['世界模型', '物理AI', '机器人'] }, market: { type: 'string', enum: ['A股', '港股', '美股', '全球'] } }, required: ['theme', 'market'] } } },
     { type: 'function', function: { name: 'query_event_type', description: '查询历史同类事件发生后，各市场物理AI指数成分的平均超额收益和逐次结果。', parameters: { type: 'object', properties: { type: { type: 'string', description: '事件类型，如 模型发布、车端量产或推送、行业大会、融资并购' }, origin: { type: 'string', enum: ['国内', '海外'] } } } } },
-    { type: 'function', function: { name: 'search_news', description: '按关键词检索看板近 7 天入选的行业新闻和催化日历。', parameters: { type: 'object', properties: { keyword: { type: 'string' } }, required: ['keyword'] } } }
+    { type: 'function', function: { name: 'search_news', description: '按关键词检索看板近 7 天入选的行业新闻和催化日历。', parameters: { type: 'object', properties: { keyword: { type: 'string' } }, required: ['keyword'] } } },
+    { type: 'function', function: { name: 'query_notices', description: '查询一家公司近 90 天公告与调研纪要里提到物理AI主题的段落。', parameters: { type: 'object', properties: { name: { type: 'string', description: '公司名或代码' } }, required: ['name'] } } },
+    { type: 'function', function: { name: 'query_tech', description: '查询一家公司的技术路线、产品线、产品阶段、产业链布局和关键技术节点（带出处）；看板只整理了重点公司。', parameters: { type: 'object', properties: { name: { type: 'string', description: '公司名，如 英伟达、特斯拉、宇树科技' } }, required: ['name'] } } },
+    { type: 'function', function: { name: 'query_tech_routes', description: '查询物理AI的主要技术路线、阶段划分，以及重点公司在各路线上的布局和近一年节点。', parameters: { type: 'object', properties: {} } } },
+    { type: 'function', function: { name: 'query_industry', description: '查询一个主题（物理AI / 世界模型 / 机器人：各市场指数表现、估值与主要成分）或一个产业链环节（算力 / 数据 / 仿真 / 传感器 / 本体 / 应用：代表标的、表现和重点公司布局）。', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } },
+    { type: 'function', function: { name: 'query_recent', description: '查询近 N 天（默认 90）的事件库事件（含市场反应是否明显）、催化日历和近 7 天新闻，可按关键词过滤。', parameters: { type: 'object', properties: { days: { type: 'number' }, keyword: { type: 'string' } } } } }
   ];
   function runTool(name, a) {
     a = a || {};
@@ -137,45 +226,58 @@ window.PAI_DEEP = function (api) {
     if (name === 'query_index') return indexInfo(a.theme, a.market);
     if (name === 'query_event_type') return eventType(a.type, a.origin);
     if (name === 'search_news') return searchNews(a.keyword);
+    if (name === 'query_notices') return notices(a.name);
+    if (name === 'query_tech') return tech(a.name);
+    if (name === 'query_tech_routes') return techRoutes();
+    if (name === 'query_industry') return industry(a.name);
+    if (name === 'query_recent') return recent(a.days, a.keyword);
     return { 错误: '没有这个工具' };
   }
-  const toolLabel = (name, a) => ({ query_company: '公司数据', query_index: '指数', query_event_type: '历史同类事件', search_news: '新闻检索' }[name] || name) + '：' + Object.values(a || {}).join(' ');
+  const toolLabel = (name, a) => ({ query_company: '公司数据', query_index: '指数', query_event_type: '历史同类事件', search_news: '新闻检索', query_notices: '公告', query_tech: '技术链', query_tech_routes: '技术路线', query_industry: '行业', query_recent: '近期事件' }[name] || name) + '：' + Object.values(a || {}).join(' ');
 
-  /* ───────────── 提示词 ───────────── */
-  const SYSTEM = '你是「物理AI行业看板」里的投研助理。你可以调用工具查询看板里的客观数据来支撑回答：\n' +
-    'query_company（公司名或代码，返回该公司的估值、财务、物理AI业务纯度、所属指数表现、历史事件后的反应、近 7 天相关新闻）；\n' +
-    'query_index（主题 世界模型 / 物理AI / 机器人 + 市场 A股 / 港股 / 美股，返回指数表现、估值位置和全部成分）；\n' +
-    'query_event_type（事件类型 + 国内 / 海外，返回历史同类事件后各市场的平均超额收益和逐次结果）；\n' +
-    'search_news（关键词，检索近 7 天入选新闻和催化日历）。\n' +
-    '看板数据范围：候选池 {poolN} 只（中证官方主题指数成分、券商研报点名公司和对照组，分为核心指数成分与观察池），行情截至 {asOf}，估值与财务来自 iFinD，新闻只有近 7 天。' +
-    '工具查不到的数据（如资金流向、融资融券、股东户数、公告与研报原文；港股美股的现金流和负债）一律写“看板暂无该数据”，不要补全或编造。\n' +
+  /* ───────────── 提示词 ─────────────
+   * 系统提示词所有报告共用（来源规则分两种：深度 / 快报 / 入池不输出网址；日报 / 周报每段附来源链接）；用户提示词按报告类型生成 */
+  const SYSTEM = '你是「物理AI行业看板」里的投研助理。你可以调用工具查询看板里的客观数据来支撑回答（各工具的用途见工具说明）。\n' +
+    '看板数据范围：候选池 {poolN} 只（分析师整理的股票池，分为核心指数成分与观察池），行情截至 {asOf}，估值与财务来自 iFinD，新闻只有近 7 天，公告与调研纪要为近 90 天里提到物理AI主题的段落。' +
+    '工具查不到的数据（如资金流向、融资融券、股东户数、研报原文；港股美股的现金流和负债）一律写“看板暂无该数据”，不要补全或编造。\n' +
     '硬性规则（务必遵守）：\n' +
     '- 只做信息整理、数据解读与多视角分析；不推荐任何具体买卖、不预测涨跌与价位、不给买卖时机、不承诺收益、不打分排名。\n' +
     '- 需要数据时先调工具拿客观数据，再基于数据回答；不要编造数字。\n' +
     '- 涉及个股时用工具查到的真实数据；讲清多空两面与风险，让用户自己判断。\n' +
-    '- 不输出任何网址或超链接。\n' +
+    '{linkRule}' +
     '- 用简洁中文回答。\n' +
-    '【投研分析框架】当用户要你分析公司、给判断或下结论时，按下面五个维度依次组织分析，每维用一两句讲清数据事实与相对位置，最后只做客观归纳、不给买卖结论：\n' +
+    '当前页面上下文：{context}';
+  const LINK_NO = '- 不输出任何网址或超链接。\n';
+  const LINK_SRC = '- 来源规则：文章内容只能来自提供给你的新闻、公司公告和事件条目（以及咨询机构公开报告，如有提供）；禁止引用或转述任何券商研究报告的观点、数据和结论；用自己的话重新组织成文，不要整段照抄原文。\n' +
+    '- 每一段末尾用 Markdown 链接注明这一段引用的来源，格式为「（来源：[媒体名](链接)）」，多个来源用顿号隔开；链接必须原样使用素材里给出的“链接”字段，不得自己拼写、修改或编造网址；没有链接的条目不能作为引用来源。' +
+    '看板行情数字注明「（数据：看板行情）」即可，不需要链接。\n';
+  const FRAME = '【投研分析框架】按下面五个维度依次组织，每维用一两句讲清数据事实与相对位置，最后只做客观归纳、不给买卖结论：\n' +
     '1. 估值：PE / PS 的绝对水平 + 近三年市销率分位（高 / 中 / 低位）+ 与所属指数成分中位数对比 + 机构一致预期的前向估值。\n' +
     '2. 财报质量：营收与归母净利增速是否匹配 + 毛利率与单季毛利率趋势 + 经营现金流含金量 + 合同负债（在手订单的替代指标）与存货 + 资产负债率 + 研发投入强度；数据缺失时直接说明。\n' +
     '3. 收入兑现：物理AI相关分部收入占比与纯度档位，区分“已有收入兑现”和“主要是概念”；港股、美股没有分部数据时说明。\n' +
     '4. 行业景气：所属指数与产业链环节 + 指数近期强弱 + 该公司在指数内的相对排名 + 相关事件后板块的历史反应。\n' +
     '5. 事件催化与风险：近期新闻 + 催化日历 + 历史事件后的反应，客观分列「催化」与「风险」两栏。\n' +
-    '输出组织（像专业研报那样排版，但只陈述客观事实、不做任何买卖 / 评级 / 目标价建议）：\n' +
-    '- 结论先行：开头一句话客观概括当前基本面 / 估值 / 收入兑现处于什么状态，再附「关键数据速览」。\n' +
-    '- 每个维度用「**加粗小标题** + 一小段展开」，别堆流水账数字。\n' +
-    '- 有对比就上小表格（如估值 vs 指数中位数、财报同比）。\n' +
-    '- 末尾分列「关键观察」与「风险点」两栏。\n' +
-    '（简单的事实性问题直接答，不必套用整个框架。）\n' +
-    '当前页面上下文：{context}';
+    '输出组织（像专业研报那样排版）：结论先行，开头一句话客观概括现状，再附「关键数据速览」；每个维度用「**加粗小标题** + 一小段展开」；有对比就上小表格；末尾分列「关键观察」与「风险点」。\n';
   const RULES = '个股层面只陈述已经发生的客观数据与事实，方向与强弱判断做到板块层面为止：\n' +
     '不预测个股涨跌、不给个股参与倾向、不推荐任何标的、不构成投资建议。\n' +
     '输出用纯 Markdown（不要在表格或正文里使用 <br> 等 HTML 标签）。';
+  const QUICK = '这是一份快报：总长度控制在 600 字以内，不写长段落、不套五维框架。格式：\n' +
+    '第一行 **标题**（一句话概括）；\n第二行 **要点**：一句话结论；\n然后 3–5 条要点，每条一句话事实 + 关键数字；\n最后一行「风险提示：……」。\n';
+  const FOCUS_CO = {
+    财务: '本次突出重点：财务。把「财报质量」放在最前面并展开最多：收入与利润增速、毛利率与近 4 季单季趋势、经营现金流含金量、合同负债与存货、资产负债率、研发投入；有对比就用表格，数据缺失直接写明。其余维度简写。\n',
+    技术: '本次突出重点：技术。先调用 query_tech 查询这家公司的技术路线、产品和关键节点，把「技术与产品」作为第一部分展开：所处技术路线、产品所处阶段（研究 / 预览 / 公开 / 商用 / 量产）、关键里程碑与出处、与同路线公司的对比；看板没有该公司技术节点时，根据业务描述说明并写明数据有限。其余维度简写。\n',
+    近期公告: '本次突出重点：近期公告。先调用 query_notices 查询近 90 天的公告与调研纪要，把「近期公告」作为第一部分：按时间列出要点，说明与物理AI业务的关系；看板没有相关公告时直接写明，再转向近期新闻与事件。其余维度简写。\n'
+  };
+  const FOCUS_IND = {
+    技术: '本次突出重点：技术。先调用 query_tech_routes 查看技术路线与重点公司布局，把「技术路线与进展」作为第一部分展开：主要路线、各路线的代表公司与所处阶段、近一年的关键进展；其余部分简写。\n',
+    近期事件: '本次突出重点：近期事件。先调用 query_recent 查询近 90 天的事件、催化日历和近 7 天新闻，把「近期事件」作为第一部分：按时间梳理，说明每件事对该行业的影响和市场反应（有无明显反应）；其余部分简写。\n'
+  };
   const fill = (tpl, o) => tpl.replace(/\{(\w+)\}/g, (m, k) => (o[k] == null ? m : o[k]));
   const amt = (v, cur) => (v == null ? '—' : v + ' 亿' + (cur && cur !== '人民币' ? cur : '元'));
 
-  function systemPrompt(context) { return fill(SYSTEM, { poolN: L.pool.length, asOf: L.asOf, context: context }); }
-  function companyPrompt(i) {
+  function systemPrompt(context, withLinks) { return fill(SYSTEM, { poolN: L.pool.length, asOf: L.asOf, context: context, linkRule: withLinks ? LINK_SRC : LINK_NO }); }
+  /* 公司的客观数据摘要（各类报告共用的开头） */
+  function companyFacts(i) {
     const p = L.pool[i], v = valRow(p), f = finRow(p), u = purRow(p);
     const mem = p.themes.map(t => member(p, t)).find(Boolean);
     const pur = u ? (u.share != null ? u.share.toFixed(1) + '%（纯度 ' + u.tier + ' 档）' : ({ none: '分部中没有可识别的相关业务（1 档）', clarified: '公司已公告澄清无相关收入（0 档）' }[u.status] || '暂无法识别'))
@@ -185,13 +287,9 @@ window.PAI_DEEP = function (api) {
       '最新一日涨跌 ' + (p.last ? pp(p.last.chg) : '—') + '，近一月 ' + (mem ? pp(mem.m1) : '—') + '，年初至今 ' + (mem ? pp(mem.ytd) : '—') + '；\n' +
       (v ? '总市值 ' + amt(v.cap, v.cur) + '，采用的倍数 ' + (v.main || '—') + ' ' + (v.mainV == null ? '—' : v.mainV) + '，近三年市销率分位 ' + (v.pct == null ? '—' : Math.round(v.pct)) + '；\n' : '估值：（暂缺）；\n') +
       (f ? '最新报告期（' + f.period + '）营业收入 ' + amt(f.rev, f.cur) + '（同比 ' + pp(f.revYoy) + '），归母净利润 ' + amt(f.np, f.cur) + '，毛利率 ' + (f.gm == null ? '—' : f.gm.toFixed(1) + '%') + '；\n' : '财务：（暂缺）；\n') +
-      '物理AI相关收入占比：' + pur + '。\n' +
-      '请深入分析这家公司在物理AI产业中的位置与基本面：\n' +
-      '1. 先调用工具查询这家公司的完整数据和所属指数，说清物理AI业务对公司收入的实际贡献（已有收入兑现 / 主要是概念），以及估值处在什么位置；\n' +
-      '2. 就**它所在的指数和产业链环节整体**说清景气强弱与所处阶段（情绪驱动 / 有订单或业绩支撑），并给出依据 —— 只讲板块层面，不要由此推断这家公司接下来会怎样；\n' +
-      '3. 客观列出值得注意的点（估值分位、纯度档位、近期事件后的反应、看板缺失的数据）。\n' + RULES;
+      '物理AI相关收入占比：' + pur + '。\n';
   }
-  function eventPrompt(e, i) {
+  function eventFacts(e, i) {
     const ev = L.events[e], p = L.pool[i], c = L.cells[e][i];
     const t = L.types.find(x => x.kind === 'type' && x.type === ev.type && x.origin === ev.origin);
     const self = t && t.evs.some(x => x.name === ev.name) ? '（含本次）' : '';
@@ -201,18 +299,57 @@ window.PAI_DEEP = function (api) {
     return ev.origin + '事件「' + ev.name + '」（' + ev.d + '，' + ev.type + '）发生后，' + p.m + '「' + p.n + '（' + p.c + '）」的客观数据：\n' +
       '按 ' + c.t0 + ' 计，当日涨跌 ' + pp(c.raw) + '，1D 超额 ' + pp(c.d1) + '、5D 超额 ' + pp(c.d5) + '、20D 超额 ' + pp(c.d20) + '（基准 ' + ((L.bench[p.m] || {}).name || '—') + '），' +
       '当日成交量为前 20 日均量的 ' + (c.vol == null ? '—' : c.vol + ' 倍') + (c.flag ? '，当日' + c.flag : '') + '；\n' +
-      '历史同类' + ev.origin + '事件：' + hist + '。\n' +
-      '请深入分析这只股票对这次事件的反应：\n' +
-      '1. 先调用工具查询这家公司的数据和相关新闻，结合事件本身，说清这次反应最可能的驱动（事件直接受益 / 题材联动 / 资金面）；\n' +
-      '2. 就**这类事件对物理AI板块整体**说清影响强度与持续性（情绪性的一日行情 / 有产业逻辑支撑），引用历史同类事件的统计作依据 —— 只讲板块层面，不要由此推断这只个股接下来会怎样；\n' +
-      '3. 客观列出值得注意的点（反应是否延续到 20D、成交是否放大、是否一字板、与同指数其他成分的对比）。\n' + RULES;
+      '历史同类' + ev.origin + '事件：' + hist + '。\n';
+  }
+  const indLabel = k => (INDS.find(x => x[0] === k) || [k, k])[1];
+  const isTheme = k => ['物理AI', '世界模型', '机器人'].indexOf(k) > -1;
+
+  function deepCompanyPrompt(i, focus) {
+    return companyFacts(i) + '请写一份这家公司的深度分析：先调用工具查询这家公司的完整数据和所属指数，说清物理AI业务对公司收入的实际贡献（已有收入兑现 / 主要是概念），以及估值处在什么位置；' +
+      '就它所在的指数和产业链环节整体说清景气强弱与所处阶段（只讲板块层面，不要由此推断这家公司接下来会怎样）。\n' + FRAME + (FOCUS_CO[focus] || '') + RULES;
+  }
+  function deepIndustryPrompt(k, focus) {
+    return '请写一份「' + indLabel(k) + '」的行业深度分析。先调用 query_industry 查询该' + (isTheme(k) ? '主题各市场指数的表现、估值与成分' : '产业链环节的标的、表现和重点公司布局') + '，必要时用 query_company 查代表公司。\n' +
+      '按以下结构组织：1. 行业概况与在物理AI产业链中的位置；2. 指数 / 板块表现与估值位置；3. 代表公司与竞争格局（用表格）；4. 近期催化与事件；5. 关键观察与风险。\n' +
+      '像专业研报那样排版：结论先行，每部分用「**加粗小标题** + 一小段展开」，有对比就上小表格。\n' + (FOCUS_IND[focus] || '') + RULES;
+  }
+  function quickCompanyPrompt(i, e) {
+    return (e != null ? eventFacts(e, i) + '请写一份这只股票对这次事件反应的快报：先调用 query_company 了解公司，说明反应最可能的驱动（事件直接受益 / 题材联动 / 资金面）以及这类事件对板块的历史影响。\n'
+      : companyFacts(i) + '请写一份这家公司的快报：先调用 query_company 和 query_recent（关键词用公司名）了解最新数据、事件和新闻。\n') + QUICK + RULES;
+  }
+  function quickIndustryPrompt(k) {
+    return '请写一份「' + indLabel(k) + '」的行业快报：先调用 query_industry 和 query_recent 了解最新表现、事件和新闻。\n' + QUICK + RULES;
+  }
+  function poolPrompt(i) {
+    return companyFacts(i) + '请写一份入池评估报告（内部研究用：对照看板标的池的入池标准，客观评估这家公司是否符合；只陈述事实，不构成买入建议）。先调用 query_company、query_notices、query_tech。\n' +
+      '看板的入池与分层规则：' + ((L.universe && L.universe.rule) || L.rule || '') + '\n' +
+      '结构：\n1. 公司概况与物理AI相关业务（业务描述、所属产业链环节）；\n' +
+      '2. 入池标准对照表：| 标准 | 看板数据 | 是否符合 |，标准包括物理AI业务相关性、物理AI相关收入占比、上市满 60 个交易日、近 60 个交易日日均成交额门槛（A 股 1 亿元、港股 3000 万港元、美股 5000 万美元）、研报或官方指数覆盖；看板没有的数据写“看板暂无”，是否符合写“待核实”；\n' +
+      '3. 当前在看板中的分层（核心指数成分 / 观察池）及理由；\n4. 估值与财务速览（小表格）；\n5. 主要风险与待核实事项。\n' + RULES;
+  }
+  /* 日报 / 周报：正式格式待补充，先用通用结构；素材直接放进提示词，保证链接原样可查 */
+  function newsReportPrompt(kind, from, to) {
+    const span = kind === '日报' ? to : from + ' 至 ' + to, w = kind === '日报' ? '今日' : '本周';
+    return '请根据下面提供的素材，写一份物理AI行业' + kind + '（' + span + '）。\n' +
+      '【格式】（正式格式稍后补充，暂按以下结构）：\n# 标题\n## ' + w + '要点（3 条，每条一句话）\n## 行业动态（按 产品与技术 / 资本与公司 / 政策与产业 分小节；每段写一件事，段末附来源链接）\n' +
+      '## 市场表现（只用素材里的看板行情数据）\n## 接下来关注（素材里的催化日历）\n' +
+      '【素材】（JSON，只能引用其中的条目，引用时附该条目的“链接”原样）：\n' + JSON.stringify(sources(from, to)) + '\n' + RULES;
   }
 
-  /* ───────────── Markdown → HTML（先转义，模型输出不信任；去掉链接） ───────────── */
-  function mdHtml(src) {
-    const inline = s => esc(s).replace(/&lt;br\s*\/?&gt;/gi, ' ')
-      .replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/[^\s)）]+/g, '');
+  /* ───────────── Markdown → HTML（先转义，模型输出不信任）─────────────
+   * 默认去掉所有链接；日报周报传入 lk（网址 → ok / warn / bad / wait），只有看板素材里的链接渲染成可点的 <a> */
+  function mdHtml(src, lk) {
+    const unesc = u => u.replace(/&amp;/g, '&');
+    const link = (t, u) => {
+      const s = lk(unesc(u));
+      return s === 'bad' && !ALLOWED.has(unesc(u)) ? t + '<sup class="lk-flag" title="这个链接不在看板素材里，已去掉">未核实</sup>'
+        : '<a class="lk-' + s + '" href="' + u + '" target="_blank" rel="noopener noreferrer">' + t + '</a>' + (s === 'bad' ? '<sup class="lk-flag" title="链接打不开">打不开</sup>' : '');
+    };
+    const inline = s => {
+      let h = esc(s).replace(/&lt;br\s*\/?&gt;/gi, ' ').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+      if (lk) return h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => link(t, u));
+      return h.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/[^\s)）]+/g, '');
+    };
     const lines = String(src || '').replace(/\r/g, '').split('\n');
     const isTableSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
     const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(x => x.trim());
@@ -258,10 +395,10 @@ window.PAI_DEEP = function (api) {
   }
 
   /* ───────────── 调用大模型（流式，支持工具调用） ───────────── */
-  async function chat(messages, useTools, onText, onThink, signal) {
+  async function chat(messages, tools, onText, onThink, signal) {
     const tm = useTeam();
     const body = { model: tm ? team.model : cfg.model, messages: messages, temperature: 0.3, stream: true };
-    if (useTools) { body.tools = TOOLS; body.tool_choice = 'auto'; }
+    if (tools && tools.length) { body.tools = tools; body.tool_choice = 'auto'; }
     const res = await fetch(tm ? 'api/llm/chat/completions' : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST', signal: signal,
       headers: tm ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
@@ -307,32 +444,93 @@ window.PAI_DEEP = function (api) {
   }
 
   /* ───────────── 页面状态 ───────────── */
+  const TYPES = ['深度', '快报', '入池报告', '日报', '周报'];
+  const OBJS = { 深度: ['公司', '行业'], 快报: ['公司', '行业'], 入池报告: ['公司'], 日报: [], 周报: [] };
+  const FOCUS = { 公司: ['无', '财务', '技术', '近期公告'], 行业: ['无', '技术', '近期事件'] };
+  const INDS = [['物理AI', '物理AI（整体）'], ['世界模型', '世界模型'], ['机器人', '机器人']].concat(SEGS.map(s => [s, '产业链 · ' + s]));
+  const DESC = {
+    深度: '完整的研究报告。公司按估值、财报质量、收入兑现、行业景气、催化与风险五个维度组织；行业按概况、表现与估值、竞争格局、催化、风险组织。选了突出重点时，该部分放在最前面并展开最多。',
+    快报: '600 字以内的要点速览：一句话结论 + 3–5 条关键事实 + 风险提示。',
+    入池报告: '对照看板的入池标准（业务相关性、收入占比、上市时间、流动性、研报覆盖）逐项列出是否符合，附当前分层、估值财务速览和待核实事项。',
+    日报: '内容只来自新闻、公司公告和咨询机构报告，不引用券商研报；文章重新撰写，每段末尾附来源链接，生成后自动校验链接能否打开。正式格式待补充。',
+    周报: '内容只来自新闻、公司公告和咨询机构报告，不引用券商研报；文章重新撰写，每段末尾附来源链接，生成后自动校验链接能否打开。正式格式待补充。'
+  };
+  const newsDays = () => Array.from(new Set(L.news.map(n => n.t.slice(0, 10)))).sort().reverse();
   const defCo = Math.max(0, findCo('宇树科技'));
-  const st = { mode: '公司', co: defCo, ev: Math.max(0, L.events.length - 1), evCo: defCo, running: false, ctrl: null, log: [], md: '', err: '', meta: '', think: false, prompt: '' };
+  const st = { type: '深度', obj: '公司', co: defCo, ind: '物理AI', focus: { 公司: '无', 行业: '无' }, ev: null, day: newsDays()[0] || L.asOf,
+    running: false, ctrl: null, log: [], md: '', err: '', meta: '', think: false, links: null };
   let root = null;
   const cacheAll = () => store.get(CACHE_KEY, {});
-  const curKey = () => (st.mode === '公司' ? 'co|' + L.pool[st.co].c : 'ev|' + L.events[st.ev].name + '|' + L.pool[st.evCo].c) + '|' + L.asOf;
-  const cellOk = () => !!(L.cells[st.ev] && L.cells[st.ev][st.evCo]);
-
-  function context() {
-    return st.mode === '公司'
-      ? '深度分析 · 公司深度分析 ' + L.pool[st.co].n + '（' + L.pool[st.co].c + '）'
-      : '深度分析 · 事件反应分析 ' + L.events[st.ev].name + ' × ' + L.pool[st.evCo].n + '（' + L.pool[st.evCo].c + '）';
+  const isNews = t => t === '日报' || t === '周报';
+  /* 当前选择归一化：对象、突出重点、关联事件、时间范围 */
+  function spec() {
+    const t = st.type, os = OBJS[t], o = os.length ? (os.indexOf(st.obj) > -1 ? st.obj : os[0]) : '';
+    const f = t === '深度' && o ? st.focus[o] : '无';
+    const ev = t === '快报' && o === '公司' && st.ev != null && L.cells[st.ev] && L.cells[st.ev][st.co] ? st.ev : null;
+    const to = st.day, from = t === '周报' ? shiftDay(to, -6) : to;
+    const p = L.pool[st.co];
+    const label = o === '公司' ? p.n + '（' + p.c + '）' : o === '行业' ? indLabel(st.ind) : (t === '日报' ? to : from + ' 至 ' + to);
+    return { t: t, o: o, f: f, ev: ev, from: from, to: to, label: label };
   }
-  function userPrompt() { return st.mode === '公司' ? companyPrompt(st.co) : eventPrompt(st.ev, st.evCo); }
+  const curKey = s => [s.t, s.o, s.o === '公司' ? L.pool[st.co].c : s.o === '行业' ? st.ind : '', s.f, s.ev != null ? L.events[s.ev].name : '', isNews(s.t) ? s.from + '~' + s.to : '', L.asOf].join('|');
+  function context(s) {
+    return '深度分析 · ' + s.t + (s.o ? ' · ' + s.o : '') + ' · ' + s.label + (s.f !== '无' ? ' · 突出' + s.f : '') + (s.ev != null ? ' · 关联事件 ' + L.events[s.ev].name : '');
+  }
+  function userPrompt(s) {
+    if (s.t === '深度') return s.o === '公司' ? deepCompanyPrompt(st.co, s.f) : deepIndustryPrompt(st.ind, s.f);
+    if (s.t === '快报') return s.o === '公司' ? quickCompanyPrompt(st.co, s.ev) : quickIndustryPrompt(st.ind);
+    if (s.t === '入池报告') return poolPrompt(st.co);
+    return newsReportPrompt(s.t, s.from, s.to);
+  }
+  /* 日报周报不给工具：素材（含看板行情）已在提示词里，避免模型去查研报分类等二手观点，也省掉多轮调用 */
+  const toolsFor = s => (isNews(s.t) ? null : TOOLS);
+
+  /* ───────────── 来源链接：只认看板素材里的链接，再由内网服务器逐个检查能否打开 ───────────── */
+  const ALLOWED = new Set([].concat(L.news.map(n => n.url), NOTICES().map(x => x.url), L.events.map(e => e.url), (L.evx || []).map(e => e.url)).filter(Boolean));
+  function linksIn(md) {
+    const out = [];
+    String(md || '').replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => { if (out.indexOf(u) < 0) out.push(u); return m; });
+    return out;
+  }
+  async function checkLinks(key) {
+    const us = linksIn(st.md);
+    st.links = us.map(u => (ALLOWED.has(u) ? { u: u, s: 'wait', why: '检查中…' } : { u: u, s: 'bad', why: '不在看板素材里，可能是模型编造的，已去掉链接' }));
+    drawOut();
+    const good = us.filter(u => ALLOWED.has(u));
+    if (good.length) {
+      if (!team) st.links.forEach(x => { if (x.s === 'wait') { x.s = 'warn'; x.why = '来自看板素材；这里连不上内网服务器，未能检查能否打开'; } });
+      else {
+        try {
+          const r = await fetch('api/linkcheck', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls: good }) });
+          const j = r.ok ? await r.json() : {};
+          st.links.forEach(x => {
+            const v = j[x.u];
+            if (x.s !== 'wait') return;
+            if (!v) { x.s = 'warn'; x.why = '未能检查'; return; }
+            x.s = v.ok ? 'ok' : v.maybe ? 'warn' : 'bad';
+            x.why = v.ok ? '可以打开' : v.maybe ? '网站拒绝自动访问（' + v.status + '），请在浏览器里点开确认' : '打不开（' + v.status + '）';
+          });
+        } catch (e) { st.links.forEach(x => { if (x.s === 'wait') { x.s = 'warn'; x.why = '检查失败，请手动点开确认'; } }); }
+      }
+    }
+    const all = cacheAll();
+    if (all[key]) { all[key].links = st.links; store.set(CACHE_KEY, all); }
+    drawOut();
+  }
+  const linkState = u => { const x = (st.links || []).find(y => y.u === u); return x ? x.s : ALLOWED.has(u) ? 'wait' : 'bad'; };
 
   async function generate() {
     if (st.running) return;
     if (!useTeam() && !cfg.key) {
-      st.err = team === null ? '正在检测团队接口，请稍候再点。' : (cfg.use === 'own' || team === false ? '这里连不上团队接口（只在内网地址 http://172.18.2.2:8765 可用），' : '') + '请在下方“接口设置”里填写自己的 API key 并保存。';
+      st.err = team === null ? '正在检测团队接口，请稍候再点。' : '深度分析使用团队的大模型接口，只能在内网地址 http://172.18.2.2:8765 打开使用。';
       draw(); return;
     }
-    if (st.mode === '事件' && !cellOk()) { st.err = '这只标的在该事件时未上市或上市不足 20 个交易日，没有反应数据。'; draw(); return; }
-    st.running = true; st.err = ''; st.md = ''; st.log = []; st.think = false; st.meta = '';
+    const s = spec();
+    if (isNews(s.t) && !L.news.some(n => n.t.slice(0, 10) >= s.from && n.t.slice(0, 10) <= s.to)) { st.err = s.label + ' 没有入选新闻，换一个日期。'; draw(); return; }
+    st.running = true; st.err = ''; st.md = ''; st.log = []; st.think = false; st.meta = ''; st.links = null;
     st.ctrl = new AbortController();
-    const key = curKey(), ctx = context(), up = userPrompt();
-    st.prompt = up;
-    const messages = [{ role: 'system', content: systemPrompt(ctx) }, { role: 'user', content: up }];
+    const key = curKey(s), up = userPrompt(s), tools = toolsFor(s);
+    const messages = [{ role: 'system', content: systemPrompt(context(s), isNews(s.t)) }, { role: 'user', content: up }];
     draw();
     let pending = false;
     const onText = t => { st.md = t; st.think = false; if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; drawOut(); }); } };
@@ -341,7 +539,7 @@ window.PAI_DEEP = function (api) {
       let final = '';
       for (let round = 0; round < 6; round++) {
         const last = round === 5;
-        const r = await chat(messages, !last, onText, onThink, st.ctrl.signal);
+        const r = await chat(messages, last ? null : tools, onText, onThink, st.ctrl.signal);
         if (r.calls.length && !last) {
           messages.push({ role: 'assistant', content: r.content || '', tool_calls: r.calls });
           r.calls.forEach(c => {
@@ -361,7 +559,7 @@ window.PAI_DEEP = function (api) {
       st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + (useTeam() ? team.model + '（团队接口）' : cfg.model);
       if (final) {
         const all = cacheAll();
-        all[key] = { md: final, meta: st.meta, log: st.log, prompt: up };
+        all[key] = { md: final, meta: st.meta, log: st.log };
         const keys = Object.keys(all);
         if (keys.length > 30) keys.slice(0, keys.length - 30).forEach(k => delete all[k]);
         store.set(CACHE_KEY, all);
@@ -371,14 +569,15 @@ window.PAI_DEEP = function (api) {
     }
     st.running = false; st.ctrl = null;
     draw();
+    if (st.md && isNews(s.t)) checkLinks(key);
   }
   function loadCached() {
-    const c = cacheAll()[curKey()];
-    st.md = c ? c.md : ''; st.meta = c ? c.meta + ' · 已保存的结果' : ''; st.log = c ? c.log || [] : []; st.prompt = c ? c.prompt || '' : ''; st.err = '';
+    const c = cacheAll()[curKey(spec())];
+    st.md = c ? c.md : ''; st.meta = c ? c.meta + ' · 已保存的结果' : ''; st.log = c ? c.log || [] : []; st.links = c ? c.links || null : null; st.err = '';
   }
   function download() {
-    const p = st.mode === '公司' ? L.pool[st.co] : L.pool[st.evCo];
-    const name = (st.mode === '公司' ? p.n + '-公司深度分析' : p.n + '-' + L.events[st.ev].name + '-事件反应分析') + '-' + L.asOf + '.md';
+    const s = spec();
+    const name = s.t + '-' + s.label.replace(/（.*?）/g, '') + (s.f !== '无' ? '-' + s.f : '') + '-' + L.asOf + '.md';
     const blob = new Blob([st.md + '\n\n---\n本文由大模型根据物理AI行业看板数据生成（' + st.meta + '），仅为信息整理，不构成投资建议。\n'], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, '_');
@@ -390,95 +589,103 @@ window.PAI_DEEP = function (api) {
   const coOptions = sel => ['A股', '港股', '美股'].map(m => '<optgroup label="' + m + '">' +
     L.pool.map((p, i) => (p.m === m ? '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(p.n) + '　' + esc(p.c) + (p.control ? '（对照组）' : '') + '</option>' : '')).join('') + '</optgroup>').join('');
   function drawPick() {
-    const box = $('#dp-pick', root);
-    box.innerHTML = '<div class="filters"><div class="f-group"><span class="f-label">分析类型</span>' + seg('dpMode', ['公司', '事件'], st.mode, '分析类型') + '</div>' +
-      (st.mode === '公司'
-        ? '<label class="f-group"><span class="f-label">公司</span><select class="dp-sel" id="dp-co">' + coOptions(st.co) + '</select></label>'
-        : '<label class="f-group"><span class="f-label">事件</span><select class="dp-sel" id="dp-ev">' + L.events.map((e, k) => '<option value="' + k + '"' + (k === st.ev ? ' selected' : '') + '>' + esc(e.d + ' ' + e.origin + ' · ' + e.name) + '</option>').join('') + '</select></label>' +
-          '<label class="f-group"><span class="f-label">标的</span><select class="dp-sel" id="dp-evco">' + coOptions(st.evCo) + '</select></label>') +
-      '<div class="f-group">' + (st.running ? '<button type="button" class="btn-more" data-dp="stop">停止</button>' : '<button type="button" class="btn-primary" data-dp="go">' + (st.md ? '重新生成' : '生成分析') + '</button>') + '</div></div>' +
-      (st.mode === '事件' && !cellOk() ? '<p class="note">这只标的在该事件时未上市或上市不足 20 个交易日，没有反应数据，请换一只。</p>' : '');
+    const box = $('#dp-pick', root), s = spec();
+    const grp = (l, h) => '<div class="f-group"><span class="f-label">' + l + '</span>' + h + '</div>';
+    let h = '<div class="filters">' + grp('报告类型', seg('dpType', TYPES, s.t, '报告类型')) + '</div><div class="filters">';
+    if (OBJS[s.t].length > 1) h += grp('对象', seg('dpObj', OBJS[s.t], s.o, '对象'));
+    if (s.o === '公司') h += '<label class="f-group"><span class="f-label">公司</span><select class="dp-sel" id="dp-co">' + coOptions(st.co) + '</select></label>';
+    if (s.o === '行业') h += '<label class="f-group"><span class="f-label">行业</span><select class="dp-sel" id="dp-ind">' + INDS.map(x => '<option value="' + x[0] + '"' + (x[0] === st.ind ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></label>';
+    if (s.t === '深度') h += grp('突出重点', seg('dpFocus', FOCUS[s.o], s.f, '突出重点'));
+    if (isNews(s.t)) h += '<label class="f-group"><span class="f-label">' + (s.t === '日报' ? '日期' : '截止日') + '</span><select class="dp-sel" id="dp-day">' +
+      newsDays().map(d => '<option value="' + d + '"' + (d === st.day ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>' +
+      (s.t === '周报' ? '<span class="muted dp-span">' + s.from + ' 至 ' + s.to + '</span>' : '');
+    if (s.ev != null) h += '<span class="chip dp-ev">关联事件：' + esc(L.events[s.ev].name) + ' <button type="button" class="btn-link" data-dp="unev" aria-label="取消关联事件">×</button></span>';
+    h += '<div class="f-group">' + (st.running ? '<button type="button" class="btn-more" data-dp="stop">停止</button>' : '<button type="button" class="btn-primary" data-dp="go">' + (st.md ? '重新生成' : '生成报告') + '</button>') + '</div></div>' +
+      '<p class="dp-desc">' + esc(DESC[s.t]) + '</p>';
+    box.innerHTML = h;
   }
   function drawOut() {
     const box = $('#dp-out', root);
     if (!box) return;
+    const s = spec(), withLinks = isNews(s.t);
     const log = st.log.length ? '<div class="dp-log">已查询看板数据：' + st.log.map(x => '<span class="chip">' + esc(x) + '</span>').join('') + '</div>' : '';
-    const status = st.running ? '<p class="dp-status">' + (st.think ? '模型思考中…' : st.md ? '生成中…' : st.log.length ? '正在根据查到的数据组织分析…' : '正在请求模型…') + '</p>' : '';
+    const status = st.running ? '<p class="dp-status">' + (st.think ? '模型思考中…' : st.md ? '生成中…' : st.log.length ? '正在根据查到的数据组织报告…' : '正在请求模型…') + '</p>' : '';
     const err = st.err ? '<p class="dp-err">' + esc(st.err) + '</p>' : '';
-    const body = st.md ? '<article class="dp-md">' + mdHtml(st.md) + '</article>'
-      : (!st.running && !st.err ? '<p class="note">选择分析类型和对象后点“生成分析”。生成的结果会保存在这台电脑的浏览器里，下次打开同一对象直接显示。</p>' : '');
+    const body = st.md ? '<article class="dp-md">' + mdHtml(st.md, withLinks ? linkState : null) + '</article>'
+      : (!st.running && !st.err ? '<p class="note">选好报告类型和对象后点“生成报告”。生成的结果保存在这台电脑的浏览器里，下次打开同一选择直接显示。</p>' : '');
+    const lk = withLinks && st.links && !st.running ? (() => {
+      const n = k => st.links.filter(x => x.s === k).length;
+      return '<div class="dp-links"><div class="block-h">来源链接校验<span class="muted">　共 ' + st.links.length + ' 个：可打开 ' + n('ok') + '，需手动确认 ' + n('warn') + '，有问题 ' + n('bad') + (n('wait') ? '，检查中 ' + n('wait') : '') + '</span></div>' +
+        (st.links.length ? '<ul>' + st.links.map(x => '<li class="lk-' + x.s + '"><i aria-hidden="true">' + ({ ok: '✓', warn: '!', bad: '✕', wait: '…' }[x.s]) + '</i>' +
+          (x.s === 'bad' && !ALLOWED.has(x.u) ? '<span class="lk-u">' + esc(x.u) + '</span>' : '<a href="' + esc(x.u) + '" target="_blank" rel="noopener noreferrer">' + esc(x.u) + '</a>') +
+          '<span class="muted">' + esc(x.why) + '</span></li>').join('') + '</ul>' : '<p class="note">正文里没有来源链接，不符合日报 / 周报的要求，建议重新生成。</p>') + '</div>';
+    })() : '';
     const tail = st.md && !st.running ? '<div class="dp-tail"><span class="muted">' + esc(st.meta) + '</span><button type="button" class="btn-more" data-dp="dl">下载 Markdown</button></div>' +
       '<p class="note">由大模型根据看板数据生成，仅为信息整理，可能有错漏，引用前请核对；不构成投资建议。</p>' : '';
-    const prompt = st.prompt || (!st.running ? userPrompt() : '');
-    box.innerHTML = log + status + err + body + tail +
-      (prompt && (st.mode === '公司' || cellOk()) ? '<details class="dp-prompt"><summary>查看发送给模型的提示词</summary><pre>' + esc(prompt) + '</pre></details>' : '');
-  }
-  function drawCfg() {
-    const box = $('#dp-cfg', root); if (!box) return;
-    const teamTxt = team === null ? '正在检测…' : team ? '可用 · ' + esc(team.model) : '这里连不上（只在内网地址 http://172.18.2.2:8765 可用）';
-    const own = cfg.use === 'own' || team === false;
-    box.innerHTML = '<div class="dp-use">' +
-      '<label><input type="radio" name="dp-use" value="team"' + (!own ? ' checked' : '') + (team === false ? ' disabled' : '') + '> 团队接口（默认）<span class="muted">　' + teamTxt + '</span></label>' +
-      '<label><input type="radio" name="dp-use" value="own"' + (own ? ' checked' : '') + '> 自己的 API key</label></div>' +
-      (own ? '<div class="dp-form">' +
-        '<label><span class="f-label">接口地址</span><input id="dp-base" type="text" value="' + esc(cfg.base) + '" spellcheck="false"></label>' +
-        '<label><span class="f-label">模型</span><input id="dp-model" type="text" value="' + esc(cfg.model) + '" spellcheck="false"></label>' +
-        '<label><span class="f-label">API key</span><input id="dp-key" type="password" value="' + esc(cfg.key) + '" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>' +
-        '<div class="dp-btns"><button type="button" class="btn-primary" data-dp="save">保存</button><button type="button" class="btn-more" data-dp="clear">清除密钥</button>' +
-        '<span class="muted" id="dp-saved">' + (cfg.key ? '已保存密钥（' + esc(cfg.key.slice(0, 5)) + '…' + esc(cfg.key.slice(-4)) + '）' : '尚未填写密钥') + '</span></div></div>' : '') +
-      '<ul class="rules"><li>团队接口：请求经看板服务器转发到阿里云百炼，用团队的额度，密钥只在服务器上，浏览器拿不到；全站每小时有调用上限。</li>' +
-      '<li>自己的 API key：只保存在这台电脑的浏览器里，只发送给上面填写的接口地址。需要支持工具调用和跨域访问的 OpenAI 兼容接口。公用电脑用完请点“清除密钥”。</li>' +
-      '<li>模型只能查询看板里的数据（标的池 ' + L.pool.length + ' 只、近 7 天新闻），没有资金流向、公告原文和研报原文。</li></ul>';
+    box.innerHTML = log + status + err + body + lk + tail;
   }
   function draw() { if (!root) return; drawPick(); drawOut(); }
 
   function render(el) {
     root = el;
     loadCached();
-    el.innerHTML = pageHead('03', '深度分析', '把看板数据交给大模型，生成一份公司或事件的深度分析', '模型先查询看板里的估值、财务、业务纯度、指数和事件数据，再按估值、财报、收入兑现、行业景气、催化与风险五个维度组织；只整理事实，不给买卖建议。') +
+    el.innerHTML = pageHead('03', '深度分析', '选择报告类型和对象，生成深度、快报、入池报告、日报或周报', '模型先查询看板里的行情、估值、财务、事件和新闻数据，再按所选报告类型组织；只整理事实，不给买卖建议。') +
       '<div class="grid">' +
-      card({ no: '3.1', title: '分析对象', sub: '公司深度分析：这家公司在物理AI产业中的位置与基本面；事件反应分析：某只标的对某次事件的反应及驱动', body: '<div id="dp-pick"></div><div id="dp-out" class="dp-out" aria-live="polite"></div>' }) +
-      card({ no: '3.2', title: '接口设置', sub: '默认用团队接口，不用填密钥；连不上时可改用自己的 API key', body: '<div id="dp-cfg"></div>' }) +
+      card({ no: '3.1', title: '生成报告', sub: '选择报告类型和对象后点“生成报告”', body: '<div id="dp-pick"></div><div id="dp-out" class="dp-out" aria-live="polite"></div>' }) +
       '</div>';
-    draw(); drawCfg();
+    draw();
     if (team === null) detectTeam();
     el.addEventListener('change', e => {
       const t = e.target;
-      if (t.name === 'dp-use') { cfg = Object.assign({}, cfg, { use: t.value }); store.set(CFG_KEY, cfg); drawCfg(); return; }
-      if (t.id === 'dp-co') st.co = +t.value;
-      else if (t.id === 'dp-ev') st.ev = +t.value;
-      else if (t.id === 'dp-evco') st.evCo = +t.value;
+      if (t.id === 'dp-co') { st.co = +t.value; st.ev = null; }
+      else if (t.id === 'dp-ind') st.ind = t.value;
+      else if (t.id === 'dp-day') st.day = t.value;
       else return;
       if (!st.running) { loadCached(); draw(); }
     });
     el.addEventListener('click', e => {
+      const sb = e.target.closest('[data-seg="dpType"] .seg-b, [data-seg="dpObj"] .seg-b, [data-seg="dpFocus"] .seg-b');
+      if (sb) {
+        e.stopPropagation();
+        if (st.running) return;
+        const g = sb.parentElement.dataset.seg, v = sb.dataset.v;
+        if (g === 'dpType') st.type = v; else if (g === 'dpObj') st.obj = v; else st.focus[spec().o] = v;
+        loadCached(); draw(); return;
+      }
       const b = e.target.closest('[data-dp]');
-      const sb = e.target.closest('[data-seg="dpMode"] .seg-b');
-      if (sb) { if (!st.running) { st.mode = sb.dataset.v; loadCached(); draw(); } e.stopPropagation(); return; }
       if (!b) return;
       const k = b.dataset.dp;
       if (k === 'go') generate();
       else if (k === 'stop' && st.ctrl) st.ctrl.abort();
       else if (k === 'dl') download();
-      else if (k === 'save') {
-        cfg = { base: $('#dp-base', el).value.trim() || DEFAULT.base, model: $('#dp-model', el).value.trim() || DEFAULT.model, key: $('#dp-key', el).value.trim(), use: 'own' };
-        store.set(CFG_KEY, cfg); drawCfg();
-        if (st.err && /API key/.test(st.err)) { st.err = ''; drawOut(); }
-      } else if (k === 'clear') { cfg = Object.assign({}, cfg, { key: '' }); store.set(CFG_KEY, cfg); drawCfg(); }
+      else if (k === 'unev' && !st.running) { st.ev = null; loadCached(); draw(); }
     });
   }
-  /* 从其他页面跳转过来：{kind:'company', i} 或 {kind:'event', e, i} */
+  /* 从其他页面跳转过来：{kind:'company', i} → 深度 · 公司；{kind:'event', e, i} → 快报 · 公司（关联该事件） */
   function open(t) {
     if (st.running) return;
-    if (t.kind === 'company') { st.mode = '公司'; st.co = t.i; } else { st.mode = '事件'; st.ev = t.e; st.evCo = t.i; }
+    st.obj = '公司'; st.co = t.i;
+    if (t.kind === 'company') { st.type = '深度'; st.ev = null; } else { st.type = '快报'; st.ev = t.e; }
     loadCached();
     draw();
   }
+  /* 方法页展示用：以默认公司填好数据的各类提示词 */
   function prompts() {
+    const e = L.events.findIndex((x, k) => L.cells[k][defCo]);
+    const to = newsDays()[0] || L.asOf;
     return {
-      system: SYSTEM,
-      company: companyPrompt(defCo),
-      event: (() => { const e = L.events.findIndex((x, k) => L.cells[k][defCo]); return e < 0 ? '' : eventPrompt(e, defCo); })(),
+      system: SYSTEM.replace('{linkRule}', '{来源规则：深度 / 快报 / 入池报告用 ①，日报 / 周报用 ②}\n'),
+      list: [
+        ['来源规则 ①（深度 / 快报 / 入池报告）', LINK_NO], ['来源规则 ②（日报 / 周报）', LINK_SRC],
+        ['深度 · 公司（突出重点：无）', deepCompanyPrompt(defCo, '无')],
+        ['深度 · 公司 · 突出重点的附加段', Object.keys(FOCUS_CO).map(k => k + '：' + FOCUS_CO[k]).join('')],
+        ['深度 · 行业（物理AI 整体）', deepIndustryPrompt('物理AI', '无')],
+        ['深度 · 行业 · 突出重点的附加段', Object.keys(FOCUS_IND).map(k => k + '：' + FOCUS_IND[k]).join('')],
+        ['快报 · 公司', quickCompanyPrompt(defCo, null)], ['快报 · 公司（关联事件，从事件矩阵进入）', e < 0 ? '' : quickCompanyPrompt(defCo, e)],
+        ['快报 · 行业', quickIndustryPrompt('物理AI')], ['入池报告', poolPrompt(defCo)],
+        ['日报（素材 JSON 截断展示）', newsReportPrompt('日报', to, to).slice(0, 1500) + '…'],
+        ['周报（素材 JSON 截断展示）', newsReportPrompt('周报', shiftDay(to, -6), to).slice(0, 1500) + '…']
+      ],
       tools: TOOLS.map(t => t.function.name + '：' + t.function.description)
     };
   }

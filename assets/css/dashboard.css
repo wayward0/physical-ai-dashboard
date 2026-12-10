@@ -772,3 +772,19 @@ button.tc-rc:hover { outline: 2px solid var(--blue-wash); }
 .ev-sum-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s-3) var(--s-5); align-items: start; }
 .ev-sum-g > div > .block-h:first-child { margin-top: 0; }
 .mx-scroll .mx thead th:first-child { left: 0; z-index: 3; }
+
+/* 深度分析：报告类型、说明、来源链接校验 */
+#dp-pick .filters + .filters { margin-top: var(--s-3); }
+.dp-desc { margin-top: var(--s-3); font-size: 13px; color: var(--ink-3); line-height: 1.7; max-width: 920px; }
+.dp-span { font-size: 13px; }
+.dp-ev { display: inline-flex; align-items: center; gap: 4px; }
+.dp-ev .btn-link { text-decoration: none; font-size: 15px; line-height: 1; }
+.dp-md a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.dp-md a.lk-bad { color: var(--up); }
+.lk-flag { margin-left: 2px; font-size: 10.5px; color: var(--up); }
+.dp-links { margin-top: var(--s-4); padding: 12px 14px; background: var(--wash); border-radius: var(--r-sm); font-size: 12.5px; }
+.dp-links ul { margin-top: 6px; display: grid; gap: 4px; }
+.dp-links li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+.dp-links li a, .dp-links .lk-u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.dp-links li i { font-style: normal; font-weight: 700; text-align: center; }
+.dp-links .lk-ok i { color: var(--down); } .dp-links .lk-warn i { color: #d98600; } .dp-links .lk-bad i { color: var(--up); } .dp-links .lk-wait i { color: var(--ink-3); }
