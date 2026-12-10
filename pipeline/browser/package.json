@@ -1,0 +1,1 @@
+{"name":"pai-browser","private":true,"description":"周报/日报存档用的无头浏览器驱动（只装 playwright-core，浏览器用 ~/.cache/ms-playwright 里已有的）","dependencies":{"playwright-core":"^1.59.1"}}

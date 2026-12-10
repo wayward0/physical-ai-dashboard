@@ -20,3 +20,6 @@ __pycache__/
 pipeline/.env
 pipeline/logs/
 data/
+node_modules/
+pipeline/weekly_template.docx
+pipeline/weekly_config.json

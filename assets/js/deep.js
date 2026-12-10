@@ -494,7 +494,7 @@ window.PAI_DEEP = function (api) {
         if (j.choices && j.choices[0] && j.choices[0].finish_reason) fin = true;
         const d = j.choices && j.choices[0] && j.choices[0].delta;
         if (!d) continue;
-        if (d.reasoning_content) onThink();
+        if (d.reasoning_content) onThink(d.reasoning_content);
         if (d.content) { content += d.content; onText(content); }
         (d.tool_calls || []).forEach(tc => {
           const x = calls[tc.index || 0] = calls[tc.index || 0] || { id: '', type: 'function', function: { name: '', arguments: '' } };
@@ -519,12 +519,13 @@ window.PAI_DEEP = function (api) {
     快报: '600 字以内的要点速览：一句话结论 + 3–5 条关键事实 + 风险提示。',
     入池报告: '对照看板的入池标准（业务相关性、收入占比、上市时间、流动性、研报覆盖）逐项列出是否符合，附当前分层、估值财务速览和待核实事项。',
     日报: '分海外行业要闻、国内行业要闻（各至少 3 条）和池内公司当日公告（2–3 条）；内容只来自新闻和公司公告，不引用券商研报，重新撰写，每条附来源链接，生成后自动校验链接能否打开。',
-    周报: '内容只来自新闻、公司公告和咨询机构报告，不引用券商研报；文章重新撰写，每段末尾附来源链接，生成后自动校验链接能否打开。正式格式待补充。'
+    周报: '按团队周报模板生成 Word + 文字图片底稿 + 数据底稿。每周五收盘后自动更新第 3 部分行情数据（申万计算机）并给出 3 个专题候选；选定专题后，模型搜索公开资料写 2.1 / 2.2 / 2.3 和本周观点，每段正文都对应底稿里的“链接 + 原文截图”；第 4、5 部分汇总本周日报的公告和新闻。只在内网生成和下载。'
   };
   const newsDays = () => Array.from(new Set(L.news.map(n => n.t.slice(0, 10)))).sort().reverse();
   const defCo = Math.max(0, findCo('宇树科技'));
   const st = { type: '深度', obj: '公司', co: defCo, ind: '物理AI', focus: { 公司: '无', 行业: '无' }, ev: null, day: newsDays()[0] || L.asOf,
-    running: false, ctrl: null, log: [], md: '', err: '', meta: '', think: false, links: null };
+    running: false, ctrl: null, log: [], md: '', err: '', meta: '', think: false, links: null,
+    phase: '', reach: 0, t0: 0, thinkText: '', thinkOpen: null };
   let root = null;
   const cacheAll = () => store.get(CACHE_KEY, {});
   const isNews = t => t === '日报' || t === '周报';
@@ -597,13 +598,15 @@ window.PAI_DEEP = function (api) {
     const s = spec();
     if (isNews(s.t) && !L.news.some(n => n.t.slice(0, 10) >= s.from && n.t.slice(0, 10) <= s.to)) { st.err = s.label + ' 没有入选新闻，换一个日期。'; draw(); return; }
     st.running = true; st.err = ''; st.md = ''; st.log = []; st.think = false; st.meta = ''; st.links = null;
+    st.phase = 'req'; st.reach = 0; st.t0 = Date.now(); st.thinkText = ''; st.thinkOpen = null;
     st.ctrl = new AbortController();
     const key = curKey(s), up = userPrompt(s), tools = toolsFor(s);
     const messages = [{ role: 'system', content: systemPrompt(context(s), isNews(s.t)) }, { role: 'user', content: up }];
     draw();
     let pending = false;
-    const onText = t => { st.md = t; st.think = false; if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; drawOut(); }); } };
-    const onThink = () => { if (!st.think) { st.think = true; drawOut(); } };
+    const paint = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; drawOut(); }); } };
+    const onText = t => { st.md = t; st.think = false; st.phase = 'write'; paint(); };
+    const onThink = t => { st.think = true; st.phase = 'think'; if (t) st.thinkText = (st.thinkText + t).slice(-20000); paint(); };
     try {
       let final = '';
       let prefix = '', more = 0, retry = 0;
@@ -626,6 +629,7 @@ window.PAI_DEEP = function (api) {
             let a = {};
             try { a = JSON.parse(c.function.arguments || '{}'); } catch (e) { /* 参数不是 JSON */ }
             st.log.push(toolLabel(c.function.name, a));
+            st.phase = 'tools';
             messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(runTool(c.function.name, a)) });
           });
           st.md = '';
@@ -639,7 +643,7 @@ window.PAI_DEEP = function (api) {
       st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + (useTeam() ? team.model + '（' + team.via + '）' : cfg.model);
       if (final) {
         const all = cacheAll();
-        all[key] = { md: final, meta: st.meta, log: st.log };
+        all[key] = { md: final, meta: st.meta, log: st.log, sp: { type: s.t, obj: s.o, co: s.o === '公司' ? L.pool[st.co].c : '', ind: st.ind, focus: s.f, ev: s.ev != null ? L.events[s.ev].name : '', day: st.day, label: s.label, at: Date.now() } };
         const keys = Object.keys(all);
         if (keys.length > 30) keys.slice(0, keys.length - 30).forEach(k => delete all[k]);
         store.set(CACHE_KEY, all);
@@ -648,8 +652,9 @@ window.PAI_DEEP = function (api) {
       st.err = e.name === 'AbortError' ? '已停止。' : (e.message || String(e)) + (/Failed to fetch|NetworkError/.test(e.message || '') ? '（网络不通或接口地址不对）' : '');
     }
     st.running = false; st.ctrl = null;
+    st.phase = st.md && isNews(s.t) && !st.err ? 'check' : '';
     draw();
-    if (st.md && isNews(s.t)) checkLinks(key);
+    if (st.phase === 'check') { await checkLinks(key); st.phase = ''; draw(); }
   }
   function loadCached() {
     const c = cacheAll()[curKey(spec())];
@@ -666,71 +671,299 @@ window.PAI_DEEP = function (api) {
   }
 
   /* ───────────── 渲染 ───────────── */
+  /* 布局：左栏选报告类型 + 本机已保存的报告；右栏是当前类型的参数、生成过程（步骤、思考、正文实时输出）和结果 */
+  const TYPE_META = {
+    深度: ['完整研究报告', '公司 / 行业 · 可选突出重点', '网页 · Markdown'],
+    快报: ['600 字要点速览', '公司 / 行业 · 可关联事件', '网页 · Markdown'],
+    入池报告: ['对照入池标准逐项核对', '公司', '网页 · Markdown'],
+    日报: ['当日海外 / 国内要闻 + 公司公告', '每条附来源，自动校验链接', '网页 · Markdown'],
+    周报: ['团队周报模板全套', 'Word + 文字图片底稿 + 数据底稿', '内网生成 · 下载']
+  };
   const coOptions = sel => ['A股', '港股', '美股'].map(m => '<optgroup label="' + m + '">' +
     L.pool.map((p, i) => (p.m === m ? '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(p.n) + '　' + esc(p.c) + (p.control ? '（对照组）' : '') + '</option>' : '')).join('') + '</optgroup>').join('');
+  const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  const nfmt = n => n.toLocaleString('en-US');
+  const zhLen = t => String(t || '').replace(/\s|[#*>\-|()[\]]/g, '').length;
+  /* 步骤条：steps = [[key, 名称]]，cur = 当前 key，reached = 已经走到过的最远位置 */
+  function stepsHtml(names, cur, reached, failed) {
+    return '<ol class="dp-steps">' + names.map((n, k) => {
+      const cls = k === cur ? (failed ? 'is-err' : 'is-on') : k <= reached ? 'is-done' : '';
+      return '<li class="' + cls + '"><i aria-hidden="true">' + (k < cur || (k <= reached && k !== cur) ? '✓' : k + 1) + '</i><span>' + esc(n) + '</span></li>';
+    }).join('') + '</ol>';
+  }
+  const RUN_STEPS = s => isNews(s.t) ? [['req', '整理素材'], ['think', '思考'], ['write', '撰写'], ['check', '校验链接']]
+    : [['req', '连接模型'], ['tools', '查询看板数据'], ['think', '思考'], ['write', '撰写']];
+
+  function drawRail() {
+    const box = $('#dp-rail', root);
+    if (!box) return;
+    const all = cacheAll();
+    const recent = Object.keys(all).filter(k => all[k].sp).map(k => Object.assign({ k: k }, all[k])).sort((a, b) => b.sp.at - a.sp.at).slice(0, 8);
+    box.innerHTML = '<div class="dp-rail-h">报告类型</div><div class="dp-types" role="group" aria-label="报告类型">' + TYPES.map(t =>
+      '<button type="button" class="dp-type" data-type="' + t + '" aria-pressed="' + (st.type === t) + '"' + (st.running && st.type !== t ? ' disabled' : '') + '>' +
+      '<b>' + t + '</b><span>' + esc(TYPE_META[t][0]) + '</span><em>' + esc(TYPE_META[t][2]) + '</em></button>').join('') + '</div>' +
+      (recent.length ? '<div class="dp-rail-h">本机已保存</div><ul class="dp-recent">' + recent.map(r =>
+        '<li><button type="button" data-recent="' + esc(r.k) + '"' + (st.running ? ' disabled' : '') + '><b>' + esc(r.sp.type) + '</b><span>' + esc(r.sp.label) + '</span><em>' + esc(String(r.meta || '').split(' · ')[0]) + '</em></button></li>').join('') + '</ul>' : '');
+  }
   function drawPick() {
     const box = $('#dp-pick', root), s = spec();
     const grp = (l, h) => '<div class="f-group"><span class="f-label">' + l + '</span>' + h + '</div>';
-    let h = '<div class="filters">' + grp('报告类型', seg('dpType', TYPES, s.t, '报告类型')) + '</div><div class="filters">';
+    let h = '<div class="dp-head"><h3>' + esc(s.t) + '<span class="tag">' + esc(TYPE_META[s.t][2]) + '</span></h3><p class="dp-desc">' + esc(DESC[s.t]) + '</p></div>';
+    if (s.t === '周报') { box.innerHTML = h; return; }
+    h += '<div class="filters dp-form-row">';
     if (OBJS[s.t].length > 1) h += grp('对象', seg('dpObj', OBJS[s.t], s.o, '对象'));
-    if (s.o === '公司') h += '<label class="f-group"><span class="f-label">公司</span><select class="dp-sel" id="dp-co">' + coOptions(st.co) + '</select></label>';
-    if (s.o === '行业') h += '<label class="f-group"><span class="f-label">行业</span><select class="dp-sel" id="dp-ind">' + INDS.map(x => '<option value="' + x[0] + '"' + (x[0] === st.ind ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></label>';
+    if (s.o === '公司') h += '<label class="f-group"><span class="f-label">公司</span><select class="dp-sel" id="dp-co"' + (st.running ? ' disabled' : '') + '>' + coOptions(st.co) + '</select></label>';
+    if (s.o === '行业') h += '<label class="f-group"><span class="f-label">行业</span><select class="dp-sel" id="dp-ind"' + (st.running ? ' disabled' : '') + '>' + INDS.map(x => '<option value="' + x[0] + '"' + (x[0] === st.ind ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></label>';
     if (s.t === '深度') h += grp('突出重点', seg('dpFocus', FOCUS[s.o], s.f, '突出重点'));
-    if (isNews(s.t)) h += '<label class="f-group"><span class="f-label">' + (s.t === '日报' ? '日期' : '截止日') + '</span><select class="dp-sel" id="dp-day">' +
-      newsDays().map(d => '<option value="' + d + '"' + (d === st.day ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>' +
-      (s.t === '周报' ? '<span class="muted dp-span">' + s.from + ' 至 ' + s.to + '</span>' : '');
+    if (s.t === '日报') h += '<label class="f-group"><span class="f-label">日期</span><select class="dp-sel" id="dp-day"' + (st.running ? ' disabled' : '') + '>' +
+      newsDays().map(d => '<option value="' + d + '"' + (d === st.day ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></label>';
     if (s.ev != null) h += '<span class="chip dp-ev">关联事件：' + esc(L.events[s.ev].name) + ' <button type="button" class="btn-link" data-dp="unev" aria-label="取消关联事件">×</button></span>';
-    h += '<div class="f-group">' + (st.running ? '<button type="button" class="btn-more" data-dp="stop">停止</button>' : '<button type="button" class="btn-primary" data-dp="go">' + (st.md ? '重新生成' : '生成报告') + '</button>') + '</div></div>' +
-      '<p class="dp-desc">' + esc(DESC[s.t]) + '</p>';
+    h += '<div class="f-group dp-go">' + (st.running ? '<button type="button" class="btn-more" data-dp="stop">停止</button>' : '<button type="button" class="btn-primary" data-dp="go">' + (st.md ? '重新生成' : '生成报告') + '</button>') + '</div></div>';
     box.innerHTML = h;
+  }
+  /* 生成过程：步骤条 + 用时 / 字数 + 实时思考过程 */
+  function runHtml(s) {
+    const names = RUN_STEPS(s), keys = names.map(x => x[0]);
+    const cur = Math.max(0, keys.indexOf(st.phase));
+    st.reach = Math.max(st.reach || 0, cur);
+    const n = zhLen(st.md);
+    const meter = '<div class="dp-meter"><span class="dp-clock" data-t0="' + st.t0 + '">' + mmss(Date.now() - st.t0) + '</span>' +
+      (st.log.length ? '<span>已查询 ' + st.log.length + ' 项数据</span>' : '') + (n ? '<span>已写 ' + nfmt(n) + ' 字</span>' : '') +
+      '<span class="dp-pulse">' + esc({ req: isNews(s.t) ? '素材已放进提示词，等待模型响应…' : '等待模型响应…', tools: '模型正在查询看板数据…', think: '模型正在思考，下面是实时思考过程', write: '正在撰写，正文实时显示在下面', check: '正在逐个检查来源链接能否打开…' }[st.phase] || '') + '</span></div>';
+    return '<div class="dp-run">' + stepsHtml(names.map(x => x[1]), cur, st.reach) + meter + '</div>';
+  }
+  function thinkHtml() {
+    if (!st.thinkText) return '';
+    const open = st.thinkOpen != null ? st.thinkOpen : st.phase === 'think';
+    return '<details class="dp-think" data-think' + (open ? ' open' : '') + '><summary>思考过程<span class="muted">　' + nfmt(st.thinkText.length) + ' 字' + (st.phase === 'think' ? '，实时' : '') + '</span></summary><pre>' + esc(st.thinkText.slice(-3000)) + '</pre></details>';
   }
   function drawOut() {
     const box = $('#dp-out', root);
     if (!box) return;
+    if (st.type === '周报') return drawWeekly(box);
     const s = spec(), withLinks = isNews(s.t);
-    const log = st.log.length ? '<div class="dp-log">已查询看板数据：' + st.log.map(x => '<span class="chip">' + esc(x) + '</span>').join('') + '</div>' : '';
-    const status = st.running ? '<p class="dp-status">' + (st.think ? '模型思考中…' : st.md ? '生成中…' : st.log.length ? '正在根据查到的数据组织报告…' : '正在请求模型…') + '</p>' : '';
+    const busy = st.running || st.phase === 'check';
+    const log = st.log.length ? '<div class="dp-log">已查询：' + st.log.map(x => '<span class="chip">' + esc(x) + '</span>').join('') + '</div>' : '';
     const err = st.err ? '<p class="dp-err">' + esc(st.err) + '</p>' : '';
-    const body = st.md ? '<article class="dp-md">' + mdHtml(st.md, withLinks ? linkState : null) + '</article>'
-      : (!st.running && !st.err ? '<p class="note">选好报告类型和对象后点“生成报告”。生成的结果保存在这台电脑的浏览器里，下次打开同一选择直接显示。</p>' : '');
+    const body = st.md ? '<article class="dp-md' + (st.running ? ' is-live' : '') + '">' + mdHtml(st.md, withLinks ? linkState : null) + '</article>'
+      : (!busy && !st.err ? '<div class="dp-empty"><b>还没有生成</b><span>选好参数后点“生成报告”。生成时这里实时显示进度、模型的思考过程和正在写的正文；结果保存在这台电脑的浏览器里，左栏“本机已保存”可以随时打开。</span></div>' : '');
     const lk = withLinks && st.links && !st.running ? (() => {
       const n = k => st.links.filter(x => x.s === k).length;
       return '<div class="dp-links"><div class="block-h">来源链接校验<span class="muted">　共 ' + st.links.length + ' 个：可打开 ' + n('ok') + '，需手动确认 ' + n('warn') + '，有问题 ' + n('bad') + (n('wait') ? '，检查中 ' + n('wait') : '') + '</span></div>' +
         (st.links.length ? '<ul>' + st.links.map(x => '<li class="lk-' + x.s + '"><i aria-hidden="true">' + ({ ok: '✓', warn: '!', bad: '✕', wait: '…' }[x.s]) + '</i>' +
           (x.s === 'bad' && !ALLOWED.has(x.u) ? '<span class="lk-u">' + esc(x.u) + '</span>' : '<a href="' + esc(x.u) + '" target="_blank" rel="noopener noreferrer">' + esc(x.u) + '</a>') +
-          '<span class="muted">' + esc(x.why) + '</span></li>').join('') + '</ul>' : '<p class="note">正文里没有来源链接，不符合日报 / 周报的要求，建议重新生成。</p>') + '</div>';
+          '<span class="muted">' + esc(x.why) + '</span></li>').join('') + '</ul>' : '<p class="note">正文里没有来源链接，不符合日报的要求，建议重新生成。</p>') + '</div>';
     })() : '';
-    const tail = st.md && !st.running ? '<div class="dp-tail"><span class="muted">' + esc(st.meta) + '</span><button type="button" class="btn-more" data-dp="dl">下载 Markdown</button></div>' +
+    const tail = st.md && !st.running ? '<div class="dp-tail"><span class="muted">' + esc(st.meta) + (zhLen(st.md) ? ' · ' + nfmt(zhLen(st.md)) + ' 字' : '') + '</span><button type="button" class="btn-more" data-dp="dl">下载 Markdown</button></div>' +
       '<p class="note">由大模型根据看板数据生成，仅为信息整理，可能有错漏，引用前请核对；不构成投资建议。</p>' : '';
-    box.innerHTML = log + status + err + body + lk + tail;
+    const pre = box.querySelector('.dp-think pre'), keep = pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    box.innerHTML = (busy ? runHtml(s) : '') + err + log + thinkHtml() + body + lk + tail;
+    const np = box.querySelector('.dp-think pre');
+    if (np && (keep || !pre)) np.scrollTop = np.scrollHeight;   /* 思考过程跟着滚到底，用户往上翻时不打扰 */
   }
-  function draw() { if (!root) return; drawPick(); drawOut(); }
+  function draw() { if (!root) return; drawRail(); drawPick(); drawOut(); }
+  /* 每秒刷新用时（不重绘整块，避免打断阅读和选择） */
+  setInterval(() => { if (!root) return; root.querySelectorAll('.dp-clock[data-t0]').forEach(x => { x.textContent = mmss(Date.now() - +x.dataset.t0); }); }, 1000);
+
+  /* ───────────── 周报：内网服务器生成 Word 和两份底稿，这里选专题、看实时进度、下载 ───────────── */
+  const wk = { list: null, err: '', sel: null, pick: 0, custom: '', timer: 0, busy: false, live: null, thinkOpen: null };
+  const WK_RUN = ['propose', 'write'];
+  async function wkLoad() {
+    try {
+      const r = await fetch('/api/weekly', { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      wk.list = await r.json(); wk.err = '';
+      if (!wk.sel || !wk.list.some(w => w.date === wk.sel)) wk.sel = wk.list.length ? wk.list[0].date : null;
+    } catch (e) { wk.list = null; wk.err = 'off'; }
+    clearTimeout(wk.timer);
+    const run = wk.list && wk.list.find(w => w.running);
+    if (run) { wk.sel = run.date; wkPoll(); } else wk.live = null;
+    if (st.type === '周报') drawOut();
+  }
+  /* 任务运行时每 2 秒取一次进度、日志和模型正在写的内容，只重绘实时区域 */
+  async function wkPoll() {
+    clearTimeout(wk.timer);
+    if (st.type !== '周报' || !wk.sel) return;
+    try {
+      const r = await fetch('/api/weekly/live?d=' + wk.sel, { cache: 'no-store' });
+      wk.live = await r.json();
+    } catch (e) { /* 下次再试 */ }
+    const stg = wk.live && wk.live.status && wk.live.status.stage;
+    if (wk.live && !WK_RUN.includes(stg)) { wk.live = null; return wkLoad(); }
+    const box = $('#wk-live', root);
+    if (box) wkLiveDraw(box); else drawOut();
+    wk.timer = setTimeout(wkPoll, 2000);
+  }
+  function lastFri() {
+    const d = new Date(), w = d.getDay(), back = w === 6 ? 1 : w === 0 ? 2 : 0;   /* 与 weekly_theme.py 一致：工作日取当天，周末取周五 */
+    d.setDate(d.getDate() - back);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  /* 主题候选的日期：本周已有目录（行情脚本按本周最后一个交易日命名）就用它 */
+  function wkDate() {
+    const d0 = lastFri(), t = new Date(d0), mon = new Date(t); mon.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+    const m = mon.toISOString().slice(0, 10), have = (wk.list || []).map(w => w.date).filter(x => x >= m && x <= d0).sort();
+    return have.length ? have[have.length - 1] : d0;
+  }
+  async function wkRun(body) {
+    wk.busy = true; drawOut();
+    try {
+      const r = await fetch('/api/weekly/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) alert(j.error || '提交失败');
+    } catch (e) { alert('提交失败：' + e.message); }
+    wk.busy = false; wk.thinkOpen = null;
+    wkLoad();
+  }
+  /* 模型输出的是 JSON：边写边把标题、导语、要点和段落抽出来，按文章样子显示 */
+  function draftHtml(text) {
+    const out = [], re = /"(type|title|lead|text|head|why|s21|s22|invest_text)"\s*:\s*"((?:[^"\\]|\\.)*)("?)/g;
+    let m, type = '';
+    const dec = s => { try { return JSON.parse('"' + s.replace(/\\$/, '') + '"'); } catch (e) { return s; } };
+    while ((m = re.exec(text))) {
+      const k = m[1], v = dec(m[2]), open = !m[3];
+      if (k === 'type') { type = v; continue; }
+      const caret = open ? '<span class="dp-caret"></span>' : '';
+      if (k === 'title') out.push(type === 'figure' ? '<p class="dp-fig">［图］' + esc(v) + caret + '</p>' : /^\d\.\d\.\d/.test(v) ? '<h5>' + esc(v) + caret + '</h5>' : '<h4>' + esc(v) + caret + '</h4>');
+      else if (k === 'lead' || k === 'head' || (k === 'text' && type === 'point')) out.push('<p><b>' + esc(v) + '</b>' + caret + '</p>');
+      else if (k === 's21' || k === 's22') out.push('<p class="muted">' + (k === 's21' ? '2.1 ' : '2.2 ') + esc(v) + caret + '</p>');
+      else out.push('<p>' + esc(v) + caret + '</p>');
+      if (k === 'text') type = '';
+    }
+    return out.join('');
+  }
+  function wkLiveDraw(box) {
+    const lv = wk.live || {}, s = lv.status || {}, steps = s.steps || [];
+    const t0 = s.t0 ? new Date(s.t0.replace(' ', 'T')).getTime() : 0;
+    const pre = box.querySelector('.dp-think pre'), keepT = pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    const con = box.querySelector('.dp-console'), keepC = !con || con.scrollHeight - con.scrollTop - con.clientHeight < 40;
+    const live = lv.live && !lv.live.done || (lv.live && Date.now() / 1000 - lv.live.t < 30) ? lv.live : null;
+    const writing = live && live.text;
+    let h = '<div class="dp-run">' + (steps.length ? stepsHtml(steps, Math.min(s.step || 0, steps.length - 1), s.step || 0) : '') +
+      '<div class="dp-meter">' + (t0 ? '<span class="dp-clock" data-t0="' + t0 + '">' + mmss(Date.now() - t0) + '</span>' : '') +
+      (writing ? '<span>本节已写 ' + nfmt(zhLen(draftHtml(live.text).replace(/<[^>]+>/g, ''))) + ' 字</span>' : '') +
+      '<span class="dp-pulse">' + esc(s.msg || '进行中') + '</span></div></div>';
+    if (lv.log && lv.log.length) h += '<details class="dp-logbox" open><summary>运行日志</summary><pre class="dp-console">' + esc(lv.log.slice(-14).join('\n')) + '</pre></details>';
+    if (live && live.think) {
+      const open = wk.thinkOpen != null ? wk.thinkOpen : !writing;
+      h += '<details class="dp-think" data-wkthink' + (open ? ' open' : '') + '><summary>思考过程' + (live.tag ? ' · ' + esc(live.tag) : '') + '<span class="muted">　实时</span></summary><pre>' + esc(live.think.slice(-3000)) + '</pre></details>';
+    }
+    if (writing) h += '<div class="dp-draft"><div class="block-h">正在写' + (live.tag ? '：' + esc(live.tag) : '') + '<span class="muted">　模型输出实时显示；引用编号和截图在写完后自动整理</span></div><article class="dp-md is-live">' + draftHtml(live.text) + '</article></div>';
+    box.innerHTML = h;
+    const np = box.querySelector('.dp-think pre'); if (np && (keepT || !pre)) np.scrollTop = np.scrollHeight;
+    const nc = box.querySelector('.dp-console'); if (nc && keepC) nc.scrollTop = nc.scrollHeight;
+  }
+  const FILE_META = f => /数据底稿/.test(f) ? ['XLSX', '数据底稿', '第 3 部分行情数据，Excel 原生图表'] : /底稿/.test(f) ? ['XLSX', '文字图片底稿', '2.1 / 2.2 按引用顺序“链接 + 原文截图”；3 为本周日报截图'] : ['DOCX', 'Word 周报', '团队模板：封面、目录、正文 1–7 部分'];
+  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  function drawWeekly(box) {
+    if (wk.err === 'off') {
+      box.innerHTML = '<div class="dp-empty"><b>周报只在内网生成和下载</b><span>Word 和底稿含第三方网页截图，不放到公网。请用 http://172.18.2.2:8765/#deep 打开。</span></div>';
+      return;
+    }
+    if (!wk.list) { box.innerHTML = '<p class="dp-status">正在读取周报状态…</p>'; wkLoad(); return; }
+    const w = wk.list.find(x => x.date === wk.sel);
+    const running = wk.list.some(x => x.running);
+    const st0 = (w && w.status) || {};
+    const sec = (no, title, body, extra) => '<section class="wk-sec"><div class="wk-sec-h"><i>' + no + '</i><b>' + title + '</b>' + (extra || '') + '</div>' + body + '</section>';
+    let h = '<div class="filters dp-form-row">';
+    if (wk.list.length) h += '<label class="f-group"><span class="f-label">周</span><select class="dp-sel" id="wk-sel">' +
+      wk.list.map(x => '<option value="' + x.date + '"' + (x.date === wk.sel ? ' selected' : '') + '>' + (x.week && x.week.length ? x.week[0].slice(5) + ' 至 ' + x.week[x.week.length - 1].slice(5) : x.date) + (x.running ? '（进行中）' : '') + '</option>').join('') + '</select></label>';
+    h += '</div>';
+    // 1 行情与素材
+    h += sec('1', '本周行情与素材', w && w.market && w.market.length ? '<div class="wk-market">' + w.market.map(t => '<p>' + esc(t) + '</p>').join('') + '</div>'
+      : '<p class="note">每周五 16:30 收盘数据更新后，自动生成第 3 部分行情图表和数据底稿；第 4、5 部分取本周每天的日报存档。</p>');
+    // 2 专题
+    const themes = w ? w.themes : [];
+    const pBtn = '<button type="button" class="btn-link" data-wk="propose"' + (running || wk.busy ? ' disabled' : '') + '>' + (themes.length ? '重新生成候选' : '现在生成候选') + '</button>';
+    let tb = '';
+    if (themes.length) {
+      tb = '<div class="wk-themes">' + themes.map((t, i) => '<label class="wk-theme' + (wk.pick === i + 1 ? ' on' : '') + '"><input type="radio" name="wk-pick" value="' + (i + 1) + '"' + (wk.pick === i + 1 ? ' checked' : '') + (running ? ' disabled' : '') + '>' +
+        '<b>' + esc(t.title) + '</b><span>' + esc(t.why) + '</span><span class="muted">2.1 ' + esc(String(t.s21).replace(/^\s*2\.1[\s:：、]*/, '')) + '<br>2.2 ' + esc(String(t.s22).replace(/^\s*2\.2[\s:：、]*/, '')) + '</span>' +
+        (t.stocks && t.stocks.length ? '<span class="wk-stocks">' + t.stocks.map(x => '<em>' + esc(x) + '</em>').join('') + '</span>' : '') + '</label>').join('') +
+        '<label class="wk-theme wk-custom' + (wk.pick === -1 ? ' on' : '') + '"><input type="radio" name="wk-pick" value="-1"' + (wk.pick === -1 ? ' checked' : '') + (running ? ' disabled' : '') + '><b>自定义专题</b>' +
+        '<span class="muted">输入题目，模型拟定提纲和检索词后照常写作</span><input type="text" class="dp-sel" id="wk-custom" maxlength="40" placeholder="例如：具身智能数据，采集训练两端发力" value="' + esc(wk.custom) + '"></label></div>';
+    } else tb = '<p class="note">' + (running && st0.stage === 'propose' ? '模型正在根据本周日报、新闻和公告提出 3 个专题候选…' : '还没有专题候选。每周五收盘后自动生成，也可以点右侧按钮现在生成。') + '</p>';
+    h += sec('2', '选择本周专题', tb, pBtn);
+    // 3 生成与下载
+    let gb = '<div class="filters"><div class="f-group"><button type="button" class="btn-primary" data-wk="write"' + (running || wk.busy || !wk.pick || !themes.length ? ' disabled' : '') + '>' + (w && w.files.some(f => /docx$/.test(f.name)) ? '按所选专题重新生成' : '按所选专题生成周报') + '</button></div>' +
+      '<span class="muted dp-span">约 15–30 分钟：搜索公开资料 → 写 2.1 / 2.2 → 本周观点 → 回原网页截图 → 底稿 → Word</span></div>';
+    if (running) gb += '<div id="wk-live" class="wk-live"></div>';
+    else if (st0.stage === 'error') gb += '<p class="dp-err">' + esc(st0.msg || '出错') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
+    else if (st0.stage === 'done') gb += '<p class="dp-ok">✓ ' + esc(st0.msg) + (st0.theme ? '：' + esc(st0.theme) : '') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
+    if (w && w.files.length) gb += '<ul class="wk-files">' + w.files.map(f => { const m = FILE_META(f.name); return '<li><i class="wk-ext wk-' + m[0].toLowerCase() + '">' + m[0] + '</i>' +
+      '<div><a href="/api/weekly/file?d=' + w.date + '&f=' + encodeURIComponent(f.name) + '">' + esc(m[1]) + '</a><span class="muted">' + esc(f.name) + ' · ' + kb(f.size) + ' · ' + esc(f.t) + '</span><span>' + esc(m[2]) + '</span></div>' +
+      '<a class="btn-more" href="/api/weekly/file?d=' + w.date + '&f=' + encodeURIComponent(f.name) + '">下载</a></li>'; }).join('') + '</ul>';
+    h += sec('3', '生成与下载', gb);
+    box.innerHTML = h;
+    const lb = $('#wk-live', root);
+    if (lb) { if (wk.live) wkLiveDraw(lb); else lb.innerHTML = '<p class="dp-status">正在读取进度…</p>'; }
+  }
 
   function render(el) {
     root = el;
     loadCached();
-    el.innerHTML = pageHead('03', '深度分析', '选择报告类型和对象，生成深度、快报、入池报告、日报或周报', '模型先查询看板里的行情、估值、财务、事件和新闻数据，再按所选报告类型组织；只整理事实，不给买卖建议。') +
+    el.innerHTML = pageHead('03', '深度分析', '用看板数据写研究报告', '深度、快报、入池报告在浏览器里由模型查询看板数据后撰写，过程实时显示；日报只用当日新闻和公告并校验链接；周报在内网服务器上按团队模板生成 Word 和两份底稿。只整理事实，不给买卖建议。') +
       '<div class="grid">' +
-      card({ no: '3.1', title: '生成报告', sub: '选择报告类型和对象后点“生成报告”', body: '<div id="dp-pick"></div><div id="dp-out" class="dp-out" aria-live="polite"></div>' }) +
+      card({ no: '3.1', title: '生成报告', sub: '左侧选报告类型，右侧设置参数并生成；生成时实时显示进度、思考过程和正文', body: '<div class="dp-shell"><aside class="dp-rail" id="dp-rail"></aside><div class="dp-work"><div id="dp-pick"></div><div id="dp-out" class="dp-out" aria-live="polite"></div></div></div>' }) +
       '</div>';
     draw();
     if (team === null) detectTeam();
+    el.addEventListener('input', e => { if (e.target.id === 'wk-custom') wk.custom = e.target.value; });
+    /* 只记用户手动展开 / 收起（重绘时插入 <details open> 也会触发 toggle 事件，不能用它） */
+    el.addEventListener('click', e => {
+      const sm = e.target.closest('summary');
+      const d = sm && sm.parentElement;
+      if (!d) return;
+      if (d.matches('[data-think]')) st.thinkOpen = !d.open;
+      if (d.matches('[data-wkthink]')) wk.thinkOpen = !d.open;
+    }, true);
     el.addEventListener('change', e => {
       const t = e.target;
       if (t.id === 'dp-co') { st.co = +t.value; st.ev = null; }
       else if (t.id === 'dp-ind') st.ind = t.value;
       else if (t.id === 'dp-day') st.day = t.value;
+      else if (t.id === 'wk-sel') { wk.sel = t.value; wk.pick = 0; return drawOut(); }
+      else if (t.name === 'wk-pick') { wk.pick = +t.value; if (wk.pick === -1) setTimeout(() => { const c = $('#wk-custom', root); if (c) c.focus(); }); return drawOut(); }
       else return;
       if (!st.running) { loadCached(); draw(); }
     });
     el.addEventListener('click', e => {
-      const sb = e.target.closest('[data-seg="dpType"] .seg-b, [data-seg="dpObj"] .seg-b, [data-seg="dpFocus"] .seg-b');
+      const ty = e.target.closest('[data-type]');
+      if (ty) {
+        if (st.running || ty.disabled) return;
+        st.type = ty.dataset.type; st.thinkText = ''; st.thinkOpen = null;
+        loadCached(); draw();
+        if (st.type === '周报') wkLoad();
+        return;
+      }
+      const rc = e.target.closest('[data-recent]');
+      if (rc) {
+        if (st.running) return;
+        const c = cacheAll()[rc.dataset.recent];
+        if (!c || !c.sp) return;
+        const p = c.sp;
+        st.type = p.type; st.obj = p.obj || st.obj; st.ind = p.ind || st.ind; st.day = p.day || st.day;
+        if (p.co) { const i = L.pool.findIndex(x => x.c === p.co); if (i >= 0) st.co = i; }
+        if (p.obj && p.focus) st.focus[p.obj] = p.focus;
+        st.ev = p.ev ? (i => (i >= 0 ? i : null))(L.events.findIndex(x => x.name === p.ev)) : null;
+        st.thinkText = ''; loadCached();
+        if (!st.md) { st.md = c.md; st.meta = c.meta + ' · 已保存的结果（看板数据已更新）'; st.log = c.log || []; st.links = c.links || null; }
+        draw(); return;
+      }
+      const sb = e.target.closest('[data-seg="dpObj"] .seg-b, [data-seg="dpFocus"] .seg-b');
       if (sb) {
         e.stopPropagation();
         if (st.running) return;
         const g = sb.parentElement.dataset.seg, v = sb.dataset.v;
-        if (g === 'dpType') st.type = v; else if (g === 'dpObj') st.obj = v; else st.focus[spec().o] = v;
+        if (g === 'dpObj') st.obj = v; else st.focus[spec().o] = v;
         loadCached(); draw(); return;
+      }
+      const wb = e.target.closest('[data-wk]');
+      if (wb && !wb.disabled) {
+        if (wb.dataset.wk === 'propose') wkRun({ mode: 'propose', date: wkDate() });
+        else if (wk.pick === -1 && !wk.custom.trim()) alert('请输入自定义专题');
+        else wkRun(wk.pick === -1 ? { mode: 'write', date: wk.sel, custom: wk.custom.trim() } : { mode: 'write', date: wk.sel, pick: wk.pick });
+        return;
       }
       const b = e.target.closest('[data-dp]');
       if (!b) return;
@@ -764,7 +997,7 @@ window.PAI_DEEP = function (api) {
         ['快报 · 公司', quickCompanyPrompt(defCo, null)], ['快报 · 公司（关联事件，从事件矩阵进入）', e < 0 ? '' : quickCompanyPrompt(defCo, e)],
         ['快报 · 行业', quickIndustryPrompt('物理AI')], ['入池报告', poolPrompt(defCo)],
         ['日报（素材 JSON 截断展示）', newsReportPrompt('日报', to, to).slice(0, 1500) + '…'],
-        ['周报（素材 JSON 截断展示）', newsReportPrompt('周报', shiftDay(to, -6), to).slice(0, 1500) + '…']
+        ['周报', '周报由内网服务器的 pipeline/weekly_theme.py 生成（主题候选、2.1 / 2.2 写作、底稿截图），提示词见该脚本。']
       ],
       tools: TOOLS.map(t => t.function.name + '：' + t.function.description)
     };
