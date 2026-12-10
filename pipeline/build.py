@@ -371,6 +371,19 @@ def event_cell(df: pd.DataFrame, bench: pd.DataFrame | None, market: str, ev: di
 # ───────────────────────── 新闻与舆情 ─────────────────────────
 KEY_CN = re.compile(r"物理\s?AI|世界模型|具身|人形机器人|机器人|智驾|自动驾驶|仿真|数字孪生|激光雷达|灵巧手|Genie|Cosmos|Optimus|FSD")
 KEY_EN = re.compile(r"world model|physical ai|embodied|humanoid|robot|cosmos|genie|autonomous|simulation|isaac|omniverse", re.I)
+# 标题里出现这些海外公司、人物或国家时，新闻归为“海外”
+OVERSEAS = re.compile(r"英伟达|NVIDIA|黄仁勋|特斯拉|Tesla|马斯克|Optimus|xAI|谷歌|Google|DeepMind|Gemini|Waymo|Meta|扎克伯格|微软|Microsoft|"
+                      r"亚马逊|Amazon|苹果|Apple|OpenAI|奥特曼|Anthropic|Figure|波士顿动力|Boston Dynamics|Agility|Apptronik|Physical Intelligence|"
+                      r"Skild|三星|Samsung|索尼|Sony|丰田|Toyota|现代汽车|Hyundai|高通|Qualcomm|英特尔|Intel|AMD|软银|SoftBank|Uber|"
+                      r"美国|日本|韩国|欧洲|欧盟|英国|德国|法国|印度|硅谷")
+# 海外科技巨头的 AI、芯片、算力动态（日报“海外行业要闻”的主要来源），标题里同时出现公司和 AI 相关词才收
+KEY_AI = re.compile(r"AI|人工智能|大模型|模型|芯片|GPU|算力|智能体|Agent|数据中心|机器人|自动驾驶|Robotaxi|智驾")
+
+
+def news_hit(text: str, title: str) -> bool:
+    return bool(KEY_CN.search(text) or (OVERSEAS.search(title) and KEY_AI.search(title)))
+
+
 TAGS = [
     ("资本", re.compile(r"融资|收购|并购|上市|IPO|定增|募资|估值|acqui|funding|raises", re.I)),
     ("市场", re.compile(r"涨停|跌停|股价|涨超|跌超|走强|拉升|概念股|异动|板块|领涨")),
@@ -515,8 +528,15 @@ def fetch_news(pool: list[dict]) -> list[dict]:
             return
         # 入选理由：命中的关键词，以及（个股新闻）关联的标的，供后台回溯
         m = KEY_CN.search(text or title) or KEY_EN.search(text or title)
+        # 摘要：正文去掉标题和“X月X日消息”之类的开头，留 220 字，给日报写正文用
+        body = re.sub(r"<[^>]+>|&\w+;", " ", str(text or ""))
+        body = re.sub(r"\s+", " ", body.replace(title, "", 1)).strip()
+        body = re.sub(r"^[^，,。]{0,20}?\d{1,2}\s*月\s*\d{1,2}\s*日(?:电|讯|消息)?[，,：:\s]*", "", body)
+        # 国内媒体报道的海外公司动态，按内容归到海外
+        if region == "国内" and OVERSEAS.search(title):
+            region = "海外"
         items.append({"t": str(when)[:16], "title": title[:120], "src": src, "url": url or "", "region": region,
-                      "tag": tag_of(title), "tk": tk or [], "kw": m.group(0) if m else ""})
+                      "tag": tag_of(title), "tk": tk or [], "kw": m.group(0) if m else "", "sum": body[:220]})
 
     # 财联社电报：只有最新若干条
     try:
@@ -524,7 +544,7 @@ def fetch_news(pool: list[dict]) -> list[dict]:
         for _, r in df.iterrows():
             text = f"{r.get('标题', '')} {r.get('内容', '')}"
             scan.RAW.append({"t": f"{r.get('发布日期')} {r.get('发布时间')}"[:16], "title": str(r.get("标题") or str(r.get("内容"))[:80]), "src": "财联社", "url": "", "kind": "flash"})
-            if KEY_CN.search(text):
+            if news_hit(text, str(r.get('标题') or r.get('内容') or '')[:80]):
                 add(r.get("标题") or str(r.get("内容"))[:60], f"{r.get('发布日期')} {r.get('发布时间')}", "财联社", "", "国内", text=text)
         time.sleep(PAUSE)
     except Exception as e:
@@ -539,7 +559,7 @@ def fetch_news(pool: list[dict]) -> list[dict]:
             for _, r in df.iterrows():
                 text = f"{r.get(tcol, '')} {r.get(ccol, '')}"
                 scan.RAW.append({"t": str(r.get(wcol))[:16], "title": str(r.get(tcol) or str(r.get(ccol))[:80]), "src": src, "url": str(r.get(ucol, "")), "kind": "flash"})
-                if KEY_CN.search(text):
+                if news_hit(text, str(r.get(tcol) or r.get(ccol) or '')[:80]):
                     add(r.get(tcol) or str(r.get(ccol))[:60], r.get(wcol), src, str(r.get(ucol, "")), "国内", text=text)
             time.sleep(PAUSE)
         except Exception as e:
@@ -554,7 +574,8 @@ def fetch_news(pool: list[dict]) -> list[dict]:
                 title = str(r.get("新闻标题", ""))
                 scan.RAW.append({"t": str(r.get("发布时间"))[:16], "title": title, "src": str(r.get("文章来源", "东方财富")), "url": str(r.get("新闻链接", "")), "kind": "stock", "stock": s["n"]})
                 if KEY_CN.search(title):
-                    add(title, r.get("发布时间"), str(r.get("文章来源", "东方财富")), str(r.get("新闻链接", "")), "国内", [s["n"]])
+                    add(title, r.get("发布时间"), str(r.get("文章来源", "东方财富")), str(r.get("新闻链接", "")), "国内", [s["n"]],
+                        text=title + " " + str(r.get("新闻内容", "") or ""))
             time.sleep(PAUSE)
         except Exception:
             fails += 1
@@ -579,8 +600,10 @@ def fetch_news(pool: list[dict]) -> list[dict]:
             except Exception as e:
                 ISSUES.append(f"问财新闻检索“{q}”失败（{e if isinstance(e, iwencai.QuotaError) else type(e).__name__}）")
 
-    # RSS：国内科技媒体，海外公司官方博客和 IEEE Spectrum 机器人频道
+    # RSS：国内科技媒体（TechWeb 是日报要求的首选来源），海外公司官方博客和 IEEE Spectrum 机器人频道
     feeds = [
+        ("TechWeb", "http://www.techweb.com.cn/rss/allnews.xml", "国内", KEY_CN),
+        ("IT之家", "https://www.ithome.com/rss/", "国内", KEY_CN),
         ("36氪", "https://www.36kr.com/feed", "国内", KEY_CN),
         ("Google DeepMind", "https://deepmind.google/blog/rss.xml", "海外", KEY_EN),
         ("NVIDIA Blog", "https://blogs.nvidia.com/feed/", "海外", KEY_EN),
@@ -597,9 +620,10 @@ def fetch_news(pool: list[dict]) -> list[dict]:
                 except Exception:
                     continue
                 scan.RAW.append({"t": when, "title": title, "src": src, "url": (it.findtext("link") or "").strip(), "kind": "rss"})
-                if not pat.search(title):
+                if not (pat.search(title) or (pat is KEY_CN and news_hit(title, title))):
                     continue
-                add(title, when, src, (it.findtext("link") or "").strip(), region)
+                desc = re.sub(r"<[^>]+>", " ", it.findtext("description") or "")
+                add(title, when, src, (it.findtext("link") or "").strip(), region, text=title + " " + desc)
         except Exception as e:
             ISSUES.append(f"{src} RSS 取数失败（{type(e).__name__}）")
 
@@ -614,7 +638,88 @@ def fetch_news(pool: list[dict]) -> list[dict]:
     if out:
         newest = pd.to_datetime(out[0]["t"])
         out = [x for x in out if (newest - pd.to_datetime(x["t"])).days <= 7]
-    return out[:60]
+    return out[:90]
+
+
+# 日报“公司公告”：池内 A 股公司当天发布的正式公告（东方财富公告大全），按日报要求的类型筛选
+ANN_KEEP = re.compile(r"报告全文|业绩预告|业绩快报|收购|出售资产|并购|重组|吸收合并|要约|增发|再融资|募集说明书|增持|减持|权益变动|"
+                      r"签订协议|重大合同|中标|对外项目投资|投资设立|增资扩股|获得补贴|处罚|立案|监管措施|回购预案|回购报告书|"
+                      r"股权激励计划|员工持股计划|月度经营|产品价格|任职变动|股权转让|获得认证")
+ANN_DROP = re.compile(r"独立董事|监事|法律意见|股东大会|股东会|核查意见|保荐|授信|担保|闲置|现金管理|理财|章程|制度|规则|"
+                      r"提名人|候选人|英文版|摘要|更正|补充")
+ANN_PEOPLE = re.compile(r"董事长|总经理|总裁|首席|CEO|辞职|实际控制人")
+ANN_KEY = re.compile(r"营业收入|营收|归属于|净利润|同比|减持|增持|股份数|总股本|金额|万元|亿元|合同|收购|对价|投资|补助|补贴|中标|价格|辞职|聘任|回购|处罚")
+
+
+def ann_excerpt(txt: str) -> str:
+    """公告正文里和金额、业绩、股份变动有关的句子，最多 500 字。"""
+    t = re.sub(r"\s+", " ", txt or "")
+    t = re.sub(r"^.{0,200}?公告编号[:：]\s*[\w\-－]+\s*", "", t)   # 表头：证券代码、简称、公告编号
+    sents = [x.strip() for x in re.split(r"(?<=[。；])", t) if x.strip()]
+    sents = [x for x in sents if not re.search(r"虚假记载|法律责任|重大遗漏|敬请.{0,6}投资者", x)]   # 免责声明、风险提示套话
+    picked = [x for x in sents if ANN_KEY.search(x) and len(x) < 400]
+    return ("".join(picked) or t)[:500]
+
+
+def fetch_annc(pool: list[dict], prev: list[dict]) -> list[dict]:
+    codes = {p["c"]: p["n"] for p in pool if p["m"] == "A股"}
+    old = {x["id"]: x for x in prev or []}
+    out, fails, miss = [], 0, 0   # miss：正文连续取不到的次数，到 3 次就不再取（被限流时不拖慢整个管线）
+    today = dt.date.today()
+    for k in range(7):
+        d = today - dt.timedelta(days=k)
+        try:
+            df = call("stock_notice_report", symbol="全部", date=d.strftime("%Y%m%d"))
+        except Exception:
+            fails += 1
+            continue
+        for _, r in df.iterrows():
+            c, title, kind, url = str(r["代码"]), str(r["公告标题"]), str(r["公告类型"]), str(r["网址"])
+            if c not in codes or not (ANN_KEEP.search(kind) or ANN_KEEP.search(title)) or ANN_DROP.search(title):
+                continue
+            if "任职变动" in kind and not ANN_PEOPLE.search(title):
+                continue
+            aid = url.rstrip("/").rsplit("/", 1)[-1].replace(".html", "")
+            x = {"id": aid, "d": str(r["公告日期"])[:10], "c": c, "n": codes[c], "kind": kind, "title": title, "url": url}
+            if aid in old and old[aid].get("text"):
+                x["text"] = old[aid]["text"]
+            elif miss < 3:
+                x["text"] = ""
+                for wait in (1, 5):   # 请求太密会被断开连接，歇一下再试一次；仍失败就留空，下次运行再取
+                    time.sleep(wait)
+                    try:
+                        j = json.loads(http_text(f"https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code={aid}&client_source=web&page_index=1"))
+                        x["text"] = ann_excerpt(j["data"]["notice_content"])
+                        break
+                    except Exception:
+                        pass
+                miss = 0 if x["text"] else miss + 1
+            out.append(x)
+        time.sleep(PAUSE)
+    if fails:
+        ISSUES.append(f"东方财富公告大全有 {fails} 天取数失败")
+    if miss >= 3:
+        ISSUES.append("东方财富公告正文接口暂时取不到，部分公告只有标题，下次运行再补")
+    return sorted(out, key=lambda x: x["d"], reverse=True)
+
+
+def merge_news(new: list[dict], prev: list[dict]) -> list[dict]:
+    """快讯接口每次只返回最新若干条：和上一次生成的新闻合并，两次运行之间的新闻不丢；只留近 7 天。"""
+    key = lambda it: re.sub(r"\W", "", it["title"])[:24]
+    seen = {key(x) for x in new}
+    out = list(new)
+    for x in prev:
+        if key(x) in seen:
+            continue
+        seen.add(key(x))
+        if x.get("region") == "国内" and OVERSEAS.search(x["title"]):
+            x = x | {"region": "海外"}
+        out.append(x)
+    out.sort(key=lambda x: x["t"], reverse=True)
+    if out:
+        newest = pd.to_datetime(out[0]["t"])
+        out = [x for x in out if (newest - pd.to_datetime(x["t"])).days <= 7]
+    return out[:150]
 
 
 IW_THEMES = ["世界模型", "物理AI", "具身智能", "人形机器人", "端到端智能驾驶"]
@@ -1793,10 +1898,16 @@ def main() -> None:
     news, cn, hn = [], {"hot": [], "xq": [], "hotTotal": 0}, {"weeks": [], "series": [], "top": []}
     moods = {"cn": None, "ov": None}
     research = {"ok": False, "reports": [], "notices": [], "rule": ""}
+    annc: list[dict] = []
     if not args.skip_social:
         print("抓取新闻…", flush=True)
         news = fetch_news(pool)
-        print(f"  {len(news)} 条", flush=True)
+        try:
+            prev_news = json.loads((ROOT / "assets" / "js" / "live.js").read_text(encoding="utf-8").split("=", 1)[1].rstrip().rstrip(";")).get("news") or []
+        except Exception:
+            prev_news = []
+        news = merge_news(news, prev_news)
+        print(f"  {len(news)} 条（含上次保留）", flush=True)
         print("检索研报与公告（问财）…", flush=True)
         research = fetch_research(pool)
         if not research["ok"]:   # 问财额度用完且没有缓存时，沿用上一次生成的结果
@@ -1808,6 +1919,13 @@ def main() -> None:
             except Exception:
                 pass
         print(f"  研报 {len(research['reports'])} 篇，公告 {len(research['notices'])} 条", flush=True)
+        print("抓取池内公司公告（东方财富）…", flush=True)
+        try:
+            prev_ann = json.loads((ROOT / "assets" / "js" / "live.js").read_text(encoding="utf-8").split("=", 1)[1].rstrip().rstrip(";")).get("annc") or []
+        except Exception:
+            prev_ann = []
+        annc = fetch_annc(pool, prev_ann)
+        print(f"  {len(annc)} 条", flush=True)
         print("抓取舆情…", flush=True)
         cn = fetch_sentiment_cn(pool)
         hn = fetch_hn()
@@ -2072,6 +2190,7 @@ def main() -> None:
         "calendar": cal,
         "news": news,
         "research": research,
+        "annc": annc,
         "cn": cn,
         "hn": hn,
         "mood": moods,

@@ -142,5 +142,29 @@
   "url": "https://www.unitree.com/news/47",
   "key": "宇树|宇树通用人形基础模型",
   "status": "pending"
+ },
+ {
+  "id": "s6e2d5a8e",
+  "d": "2026-12-04",
+  "name": "特斯拉FSD V14在国内开始推送 支持车型公布",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "TechWeb",
+  "url": "http://www.techweb.com.cn/smarttraveling/2026-12-04/2981089.shtml",
+  "key": "特斯拉|fsdv14",
+  "status": "pending"
+ },
+ {
+  "id": "s6dc24dde",
+  "d": "2026-12-10",
+  "name": "火山引擎否认要求客户“二选一”：未发通知，Seedance 3.0 无首发权",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "IT之家",
+  "url": "https://www.ithome.com/1/039/928.htm",
+  "key": "字节|seedance3.0",
+  "status": "pending"
  }
 ]

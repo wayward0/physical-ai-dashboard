@@ -204,13 +204,25 @@ window.PAI_DEEP = function (api) {
   /* 日报 / 周报的素材：只有新闻、公司公告和事件，带原文链接；不含任何券商研报 */
   const NOT_NEWS = n => /F10/.test(n.src || '') || /basic\.10jqka\.com\.cn/.test(n.url || '');   /* 同花顺 F10 是资料页，不是新闻 */
   const BROKER = x => /证券|证券股份有限公司|核查意见|保荐|研究所/.test(x.title || '');           /* 券商出具的文件不作为素材 */
-  function sources(from, to) {
+  const ANNC = () => L.annc || [];
+  function sources(from, to, daily) {
     const inR = t => t.slice(0, 10) >= from && t.slice(0, 10) <= to;
     const T = L.tape && L.tape.ok ? L.tape : null, td = T && (T.asOf === to ? T.today : T.days && T.days[to] && T.days[to].today);
+    const news = r => L.news.filter(n => inR(n.t) && n.url && !NOT_NEWS(n) && n.region === r)
+      .map(n => ({ 时间: n.t, 标题: n.title, 中文标题: n.zh || undefined, 正文摘要: n.sum || undefined, 媒体: n.src, 关联标的: n.tk && n.tk.length ? n.tk : undefined, 链接: n.url }));
+    const annc = ANNC().filter(x => inR(x.d)).map(x => ({ 公告日期: x.d, 公司: x.n, 代码: x.c, 公告类型: x.kind, 标题: x.title, 正文摘录: x.text || '（未取到正文）', 链接: x.url }));
+    if (daily) return {
+      日期: to,
+      海外新闻: news('海外'),
+      国内新闻: news('国内'),
+      公司公告: annc,
+      说明: '只能引用以上条目；引用时附该条目的“链接”原样。公司公告是标的池内 A 股公司当天发布的公告（已按类型初筛），“正文摘录”是公告里涉及金额、业绩、股份变动的句子。'
+    };
     return {
       时间范围: from === to ? from : from + ' 至 ' + to,
-      新闻: L.news.filter(n => inR(n.t) && n.url && !NOT_NEWS(n)).map(n => ({ 时间: n.t, 标题: n.title, 中文: n.zh || undefined, 媒体: n.src, 地区: n.region, 类别: n.tag, 关联标的: n.tk && n.tk.length ? n.tk : undefined, 链接: n.url })),
-      公司公告与调研: NOTICES().filter(x => inR(x.t) && x.url && !BROKER(x)).map(x => ({ 时间: x.t.slice(0, 10), 公司: x.co, 类型: x.kind, 标题: x.title, 相关段落: x.summary, 链接: x.url })),
+      新闻: news('海外').map(x => Object.assign({ 地区: '海外' }, x)).concat(news('国内').map(x => Object.assign({ 地区: '国内' }, x))),
+      公司公告: annc,
+      物理AI相关公告与调研段落: NOTICES().filter(x => inR(x.t) && x.url && !BROKER(x)).map(x => ({ 时间: x.t.slice(0, 10), 公司: x.co, 类型: x.kind, 标题: x.title, 相关段落: x.summary, 链接: x.url })),
       事件: L.events.concat(L.evx || []).filter(e => e.d >= from && e.d <= to).map(e => ({ 日期: e.d, 事件: e.name, 发起方: e.co, 类型: e.type, 链接: e.url || '（无链接，不能作为引用来源）' })),
       看板行情: {
         说明: '看板计算的行情数据，引用时注明（数据：看板行情），不需要链接',
@@ -339,9 +351,32 @@ window.PAI_DEEP = function (api) {
       '2. 入池标准对照表：| 标准 | 看板数据 | 是否符合 |，标准包括物理AI业务相关性、物理AI相关收入占比、上市满 60 个交易日、近 60 个交易日日均成交额门槛（A 股 1 亿元、港股 3000 万港元、美股 5000 万美元）、研报或官方指数覆盖；看板没有的数据写“看板暂无”，是否符合写“待核实”；\n' +
       '3. 当前在看板中的分层（核心指数成分 / 观察池）及理由；\n4. 估值与财务速览（小表格）；\n5. 主要风险与待核实事项。\n' + RULES;
   }
-  /* 日报 / 周报：正式格式待补充，先用通用结构；素材直接放进提示词，保证链接原样可查 */
+  /* 日报：按团队日报要求（找新闻 + 找公告两步）；素材直接放进提示词，保证链接原样可查 */
+  const DAILY = '【结构】\n# 物理AI日报 {day}\n## 海外行业要闻\n## 国内行业要闻\n## 公司公告\n' +
+    '【选新闻】\n' +
+    '- 方向：物理AI产业链——世界模型、具身智能与人形机器人、智能驾驶、仿真与数字孪生、传感器、算力与芯片、工业软件与AI应用等。海外重点关注英伟达、特斯拉、Google、Meta、Microsoft、Amazon、OpenAI 等巨头的相关动态；国内重点关注百度、腾讯、阿里、京东、华为、小米等大厂和产业链公司。\n' +
+    '- 尽量不放：手机 / 消费电子、新能源汽车 / 电池、通信等与物理AI相隔较远的新闻；只有直接涉及智驾、机器人、AI 能力时才收录（智能驾驶算智能化，新能源车本身是电动化）。\n' +
+    '- 海外和国内各至少 3 条，按重要性排序；同一件事只写一次。素材不足 3 条时有几条写几条，并在该小节末尾写「（当日素材仅 N 条）」，不要编造。\n' +
+    '- 同一件事有多个来源时，优先引用 TechWeb、36氪、IT之家、钛媒体、财联社等媒体。\n' +
+    '【写新闻】\n' +
+    '- 每条两行：第一行「► **新闻标题**」（自己提炼的一句话标题）；第二行一段简明扼要的正文，概括主要内容和关键数字，60–150 字，用自己的话写，不要整段照抄；段末「（来源：[媒体名](链接)）」。\n' +
+    '- 不要出现“据××报道”“据报道”“据悉”等模糊用词；不要在段首加“×月×日消息”“×月×日讯”，日期只在必要时出现。\n' +
+    '- 素材只有标题、没有正文摘要时，只写标题能确定的事实，不要补充细节；也不要写“素材未披露”“暂无更多信息”之类的说明。\n' +
+    '【选公告】\n' +
+    '- 核心原则：该公告反映了公司股价的变化，或可能影响投资者对公司的判断。只用“公司公告”素材，公告日期都是当天。\n' +
+    '- 需要的类型：定期报告（一季报、半年报、三季报、年报）、业绩预告 / 快报、重组并购、定增、股东或高管增减持、重大合作（项目）、对外投资、奖励和处罚、政府补贴、重大人员变化、回购等。\n' +
+    '- 不需要的类型：工商变更、闲置资金使用（现金管理、理财）、监事会、法律意见书、股东大会资料、银行授信、担保、制度修订等。\n' +
+    '- 至少 2–3 条，按重要性排序；符合条件的不足时如实写「（当日池内公司无符合条件的公告）」。\n' +
+    '【写公告】\n' +
+    '- 每条两行：第一行「► **公司简称：一句话概括**」；第二行一段正文，段末「（来源：[公司公告](链接)）」。\n' +
+    '- 定期报告、业绩预告 / 快报：写营收、营收增速、归母净利润、归母净利润增速。\n' +
+    '- 增减持：写哪位股东、计划或已经增减持多少股、占总股本的比例、在什么期间。\n' +
+    '- 其他公告写清金额、对象、比例、期限等关键要素；“正文摘录”里没有的数字不要写。\n' +
+    '- 优先选有正文摘录的公告；只有标题时，正文只写一句标题能确定的事实，不要写“摘录未提供”“以公告原文为准”之类的说明。\n';
   function newsReportPrompt(kind, from, to) {
-    const span = kind === '日报' ? to : from + ' 至 ' + to, w = kind === '日报' ? '今日' : '本周';
+    if (kind === '日报') return '请根据下面提供的素材，写一份物理AI行业日报（' + to + '）。\n' + fill(DAILY, { day: to }) +
+      '【素材】（JSON，只能引用其中的条目，引用时附该条目的“链接”原样）：\n' + JSON.stringify(sources(to, to, true)) + '\n' + RULES;
+    const span = from + ' 至 ' + to, w = '本周';
     return '请根据下面提供的素材，写一份物理AI行业' + kind + '（' + span + '）。\n' +
       '【格式】（正式格式稍后补充，暂按以下结构）：\n# 标题\n## ' + w + '要点（3 条，每条一句话）\n## 行业动态（按 产品与技术 / 资本与公司 / 政策与产业 分小节；每段写一件事，段末附来源链接）\n' +
       '## 市场表现（只用素材里的看板行情数据）\n## 接下来关注（素材里的催化日历）\n' +
@@ -365,7 +400,7 @@ window.PAI_DEEP = function (api) {
     const lines = String(src || '').replace(/\r/g, '').split('\n');
     const isTableSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
     const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(x => x.trim());
-    const isBlock = (l, n) => /^(#{1,6})\s/.test(l) || /^\s*[-*+]\s+/.test(l) || /^\s*\d+[.)]\s+/.test(l) || /^>\s?/.test(l) || (/^\s*\|/.test(l) && n != null && isTableSep(n));
+    const isBlock = (l, n) => /^\s*►/.test(l) || /^(#{1,6})\s/.test(l) || /^\s*[-*+]\s+/.test(l) || /^\s*\d+[.)]\s+/.test(l) || /^>\s?/.test(l) || (/^\s*\|/.test(l) && n != null && isTableSep(n));
     const out = [];
     let i = 0;
     while (i < lines.length) {
@@ -374,6 +409,7 @@ window.PAI_DEEP = function (api) {
       if (!l.trim()) { i++; continue; }
       if ((m = l.match(/^(#{1,6})\s+(.*)/))) { const lv = Math.min(5, m[1].length + 2); out.push('<h' + lv + '>' + inline(m[2].replace(/#+\s*$/, '')) + '</h' + lv + '>'); i++; continue; }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
+      if (/^\s*►/.test(l)) { out.push('<p class="dp-item">' + inline(l.trim()) + '</p>'); i++; continue; }   /* 日报每条的标题单独一行 */
       if (/^\s*\|/.test(l) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
         const head = cells(l); i += 2;
         const body = [];
@@ -482,7 +518,7 @@ window.PAI_DEEP = function (api) {
     深度: '完整的研究报告。公司按估值、财报质量、收入兑现、行业景气、催化与风险五个维度组织；行业按概况、表现与估值、竞争格局、催化、风险组织。选了突出重点时，该部分放在最前面并展开最多。',
     快报: '600 字以内的要点速览：一句话结论 + 3–5 条关键事实 + 风险提示。',
     入池报告: '对照看板的入池标准（业务相关性、收入占比、上市时间、流动性、研报覆盖）逐项列出是否符合，附当前分层、估值财务速览和待核实事项。',
-    日报: '内容只来自新闻、公司公告和咨询机构报告，不引用券商研报；文章重新撰写，每段末尾附来源链接，生成后自动校验链接能否打开。正式格式待补充。',
+    日报: '分海外行业要闻、国内行业要闻（各至少 3 条）和池内公司当日公告（2–3 条）；内容只来自新闻和公司公告，不引用券商研报，重新撰写，每条附来源链接，生成后自动校验链接能否打开。',
     周报: '内容只来自新闻、公司公告和咨询机构报告，不引用券商研报；文章重新撰写，每段末尾附来源链接，生成后自动校验链接能否打开。正式格式待补充。'
   };
   const newsDays = () => Array.from(new Set(L.news.map(n => n.t.slice(0, 10)))).sort().reverse();
@@ -516,7 +552,7 @@ window.PAI_DEEP = function (api) {
   const toolsFor = s => (isNews(s.t) ? null : TOOLS);
 
   /* ───────────── 来源链接：只认看板素材里的链接，再由内网服务器逐个检查能否打开 ───────────── */
-  const ALLOWED = new Set([].concat(L.news.map(n => n.url), NOTICES().map(x => x.url), L.events.map(e => e.url), (L.evx || []).map(e => e.url)).filter(Boolean));
+  const ALLOWED = new Set([].concat(L.news.map(n => n.url), NOTICES().map(x => x.url), ANNC().map(x => x.url), L.events.map(e => e.url), (L.evx || []).map(e => e.url)).filter(Boolean));
   function linksIn(md) {
     const out = [];
     String(md || '').replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) => { if (out.indexOf(u) < 0) out.push(u); return m; });

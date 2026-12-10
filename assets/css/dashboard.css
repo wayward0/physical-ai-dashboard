@@ -370,6 +370,8 @@ a.chip:hover { border-color: var(--blue); color: var(--blue); text-decoration: n
 .dp-md h3, .dp-md h4, .dp-md h5 { margin: 1.2em 0 .4em; font-weight: 600; line-height: 1.4; }
 .dp-md h3 { font-size: 18px; } .dp-md h4 { font-size: 16px; } .dp-md h5 { font-size: 15px; }
 .dp-md p { margin: .5em 0; }
+.dp-md p.dp-item { margin: 1.1em 0 .15em; font-weight: 600; }
+.dp-md p.dp-item + p { margin-top: 0; }
 .dp-md ul, .dp-md ol { margin: .4em 0 .6em; padding-left: 1.4em; }
 .dp-md li { margin: .2em 0; }
 .dp-md ul { list-style: disc; } .dp-md ol { list-style: decimal; }
