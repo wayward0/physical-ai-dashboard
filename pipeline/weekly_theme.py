@@ -168,7 +168,8 @@ def material(date: dt.date) -> tuple[str, dict]:
 
 
 P_STEPS = ["读取本周素材", "模型提出候选"]
-W_STEPS = ["拟定检索词", "搜索公开资料", "打开原文", "写 2.1", "写 2.2", "本周观点与投资建议", "回原网页截图", "文字图片底稿", "Word"]
+W_STEPS = ["拟定检索词", "检索公开资料", "提取原文段落", "撰写专题上篇", "撰写专题下篇", "提炼观点与建议", "截取原文证据", "整理底稿", "生成 Word"]
+PART = {1: "专题上篇", 2: "专题下篇"}
 
 
 def propose(date: dt.date):
@@ -367,14 +368,14 @@ def write(date: dt.date, pick: int | None, custom: str | None):
         t = json.loads((wdir / "themes.json").read_text(encoding="utf-8"))["themes"][pick - 1]
     if not t.get("stocks"):
         t["stocks"] = [p["n"] for p in L["pool"] if re.fullmatch(r"\d{6}", str(p.get("c", "")))][:60]
-    status(wdir, stage="write", msg="正在搜索公开资料：" + "、".join(t.get("keywords", [])), theme=t["title"], step=1)
+    status(wdir, stage="write", msg="正在检索公开资料：" + "、".join(t.get("keywords", [])), theme=t["title"], step=1)
     log("主题", t["title"])
 
     srcs = collect(t, date, L)
     for k, s in enumerate(srcs, 1):
         s["id"] = f"S{k}"
     log("候选资料", len(srcs), "篇，打开原文提取段落")
-    status(wdir, msg=f"正在打开 {len(srcs)} 篇资料原文，提取段落和图片", step=2)
+    status(wdir, msg=f"正在打开 {len(srcs)} 篇原文，提取段落和图片并编号", step=2)
     srcs = extract(srcs, wdir)
     log("可用资料", len(srcs), "篇")
     if len(srcs) < 4:
@@ -387,13 +388,13 @@ def write(date: dt.date, pick: int | None, custom: str | None):
 
     secs = []
     for n, brief in ((1, t["s21"]), (2, t["s22"])):
-        status(wdir, msg=f"正在写 2.{n}（{len(srcs)} 篇资料）", step=2 + n)
-        live_to(wdir, f"2.{n}")
+        status(wdir, msg=f"正在撰写{PART[n]}：{re.split(r'[：:]', brief)[0][:24]}（依据 {len(srcs)} 篇资料）", step=2 + n)
+        live_to(wdir, PART[n])
         other = f"上一节（2.1）已写内容的标题和导语：{secs[0]['title']}；{secs[0].get('lead', '')}。本节不要重复。" if secs else ""
         for attempt in range(2):
             sec = unmd(jparse(llm(WRITE.format(title=t["title"], no=f"2.{n}", n=n, brief=brief, other=other, digest=dig))))
             probs = check(sec, ids)
-            log(f"2.{n}", sec["title"], chars(sec), "字", f"无引用段落 {len(probs)}")
+            log(PART[n], sec["title"], chars(sec), "字", f"无引用段落 {len(probs)}")
             if chars(sec) >= 1800:
                 break
         # 没有引用的段落删掉（底稿要求每段可追溯）
@@ -401,7 +402,7 @@ def write(date: dt.date, pick: int | None, custom: str | None):
             sub["blocks"] = [b for b in sub["blocks"] if b["type"] != "para" or b["cite"]]
         secs.append(sec)
 
-    status(wdir, msg="正在写本周观点和投资建议", step=5)
+    status(wdir, msg="正在提炼本周观点和投资建议", step=5)
     live_to(wdir, "本周观点与投资建议")
     body = "\n\n".join(flat(s) for s in secs)
     sm = unmd(jparse(llm(SUMMARY.format(title=t["title"], k=2, stocks="、".join(t["stocks"]), body=body))))
@@ -413,7 +414,7 @@ def write(date: dt.date, pick: int | None, custom: str | None):
             invest.append([g, "、".join(ok)])
 
     # 截图：按正文引用顺序
-    status(wdir, msg="正在回原网页截取引用段落和图片", step=6)
+    status(wdir, msg="正在回到原网页，截取正文引用的段落和图片", step=6)
     plan, order = shoot_plan(secs, srcs)
     shots_dir = wdir / "work" / "shots"
     pf = wdir / "work" / "plan.json"
@@ -435,10 +436,10 @@ def write(date: dt.date, pick: int | None, custom: str | None):
              "sections": secs + [{"title": "投资建议", "subs": [{"blocks": [{"type": "para", "text": sm.get("invest_text", "")}]}]}],
              "sources": [{k: s[k] for k in ("id", "title", "url", "media", "date")} for s in srcs]}
     (wdir / "theme.json").write_text(json.dumps(theme, ensure_ascii=False, indent=1), encoding="utf-8")
-    status(wdir, msg="正在生成文字图片底稿", step=7)
+    status(wdir, msg="正在整理文字图片底稿（链接 + 原文截图）", step=7)
     xl = paper(date, secs, order, srcs, shots, wdir)
     log("底稿", xl)
-    status(wdir, msg="正在生成 Word", step=8)
+    status(wdir, msg="正在按团队模板生成 Word", step=8)
     import weekly_docx
     out, nd = weekly_docx.build(date.isoformat())
     log("Word", out)

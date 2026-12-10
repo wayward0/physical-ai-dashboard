@@ -519,7 +519,7 @@ window.PAI_DEEP = function (api) {
     快报: '600 字以内的要点速览：一句话结论 + 3–5 条关键事实 + 风险提示。',
     入池报告: '对照看板的入池标准（业务相关性、收入占比、上市时间、流动性、研报覆盖）逐项列出是否符合，附当前分层、估值财务速览和待核实事项。',
     日报: '分海外行业要闻、国内行业要闻（各至少 3 条）和池内公司当日公告（2–3 条）；内容只来自新闻和公司公告，不引用券商研报，重新撰写，每条附来源链接，生成后自动校验链接能否打开。',
-    周报: '按团队周报模板生成 Word + 文字图片底稿 + 数据底稿。每周五收盘后自动更新第 3 部分行情数据（申万计算机）并给出 3 个专题候选；选定专题后，模型搜索公开资料写 2.1 / 2.2 / 2.3 和本周观点，每段正文都对应底稿里的“链接 + 原文截图”；第 4、5 部分汇总本周日报的公告和新闻。只在内网生成和下载。'
+    周报: '按团队周报模板生成 Word + 文字图片底稿 + 数据底稿。每周五收盘后自动更新第 3 部分行情数据（申万计算机）并给出 3 个专题候选；选定专题后，模型检索公开资料，撰写专题上下篇、投资建议和本周观点，每段正文都对应底稿里的“链接 + 原文截图”；第 4、5 部分汇总本周日报的公告和新闻。只在内网生成和下载。'
   };
   const newsDays = () => Array.from(new Set(L.news.map(n => n.t.slice(0, 10)))).sort().reverse();
   const defCo = Math.max(0, findCo('宇树科技'));
@@ -691,8 +691,8 @@ window.PAI_DEEP = function (api) {
       return '<li class="' + cls + '"><i aria-hidden="true">' + (k < cur || (k <= reached && k !== cur) ? '✓' : k + 1) + '</i><span>' + esc(n) + '</span></li>';
     }).join('') + '</ol>';
   }
-  const RUN_STEPS = s => isNews(s.t) ? [['req', '整理素材'], ['think', '思考'], ['write', '撰写'], ['check', '校验链接']]
-    : [['req', '连接模型'], ['tools', '查询看板数据'], ['think', '思考'], ['write', '撰写']];
+  const RUN_STEPS = s => isNews(s.t) ? [['req', '整理当日素材'], ['think', '分析与构思'], ['write', '撰写日报'], ['check', '校验来源链接']]
+    : [['req', '连接模型'], ['tools', '查询看板数据'], ['think', '分析与构思'], ['write', '撰写' + (s.t === '入池报告' ? '入池报告' : s.t === '快报' ? '快报' : '报告')]];
 
   function drawRail() {
     const box = $('#dp-rail', root);
@@ -826,7 +826,7 @@ window.PAI_DEEP = function (api) {
       const caret = open ? '<span class="dp-caret"></span>' : '';
       if (k === 'title') out.push(type === 'figure' ? '<p class="dp-fig">［图］' + esc(v) + caret + '</p>' : /^\d\.\d\.\d/.test(v) ? '<h5>' + esc(v) + caret + '</h5>' : '<h4>' + esc(v) + caret + '</h4>');
       else if (k === 'lead' || k === 'head' || (k === 'text' && type === 'point')) out.push('<p><b>' + esc(v) + '</b>' + caret + '</p>');
-      else if (k === 's21' || k === 's22') out.push('<p class="muted">' + (k === 's21' ? '2.1 ' : '2.2 ') + esc(v) + caret + '</p>');
+      else if (k === 's21' || k === 's22') out.push('<p class="muted">' + (k === 's21' ? '上篇：' : '下篇：') + esc(v) + caret + '</p>');
       else out.push('<p>' + esc(v) + caret + '</p>');
       if (k === 'text') type = '';
     }
@@ -841,19 +841,19 @@ window.PAI_DEEP = function (api) {
     const writing = live && live.text;
     let h = '<div class="dp-run">' + (steps.length ? stepsHtml(steps, Math.min(s.step || 0, steps.length - 1), s.step || 0) : '') +
       '<div class="dp-meter">' + (t0 ? '<span class="dp-clock" data-t0="' + t0 + '">' + mmss(Date.now() - t0) + '</span>' : '') +
-      (writing ? '<span>本节已写 ' + nfmt(zhLen(draftHtml(live.text).replace(/<[^>]+>/g, ''))) + ' 字</span>' : '') +
+      (writing ? '<span>本篇已写 ' + nfmt(zhLen(draftHtml(live.text).replace(/<[^>]+>/g, ''))) + ' 字</span>' : '') +
       '<span class="dp-pulse">' + esc(s.msg || '进行中') + '</span></div></div>';
     if (lv.log && lv.log.length) h += '<details class="dp-logbox" open><summary>运行日志</summary><pre class="dp-console">' + esc(lv.log.slice(-14).join('\n')) + '</pre></details>';
     if (live && live.think) {
       const open = wk.thinkOpen != null ? wk.thinkOpen : !writing;
       h += '<details class="dp-think" data-wkthink' + (open ? ' open' : '') + '><summary>思考过程' + (live.tag ? ' · ' + esc(live.tag) : '') + '<span class="muted">　实时</span></summary><pre>' + esc(live.think.slice(-3000)) + '</pre></details>';
     }
-    if (writing) h += '<div class="dp-draft"><div class="block-h">正在写' + (live.tag ? '：' + esc(live.tag) : '') + '<span class="muted">　模型输出实时显示；引用编号和截图在写完后自动整理</span></div><article class="dp-md is-live">' + draftHtml(live.text) + '</article></div>';
+    if (writing) h += '<div class="dp-draft"><div class="block-h">正在撰写' + (live.tag ? '：' + esc(live.tag) : '') + '<span class="muted">　模型输出实时显示；引用编号和截图在写完后自动整理</span></div><article class="dp-md is-live">' + draftHtml(live.text) + '</article></div>';
     box.innerHTML = h;
     const np = box.querySelector('.dp-think pre'); if (np && (keepT || !pre)) np.scrollTop = np.scrollHeight;
     const nc = box.querySelector('.dp-console'); if (nc && keepC) nc.scrollTop = nc.scrollHeight;
   }
-  const FILE_META = f => /数据底稿/.test(f) ? ['XLSX', '数据底稿', '第 3 部分行情数据，Excel 原生图表'] : /底稿/.test(f) ? ['XLSX', '文字图片底稿', '2.1 / 2.2 按引用顺序“链接 + 原文截图”；3 为本周日报截图'] : ['DOCX', 'Word 周报', '团队模板：封面、目录、正文 1–7 部分'];
+  const FILE_META = f => /数据底稿/.test(f) ? ['XLSX', '数据底稿', '第 3 部分行情数据，Excel 原生图表'] : /底稿/.test(f) ? ['XLSX', '文字图片底稿', '专题上下篇引用的公开资料，按引用顺序“链接 + 原文截图”；另附本周日报截图'] : ['DOCX', 'Word 周报', '团队模板：封面、目录、正文 1–7 部分'];
   const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
   function drawWeekly(box) {
     if (wk.err === 'off') {
@@ -878,15 +878,15 @@ window.PAI_DEEP = function (api) {
     let tb = '';
     if (themes.length) {
       tb = '<div class="wk-themes">' + themes.map((t, i) => '<label class="wk-theme' + (wk.pick === i + 1 ? ' on' : '') + '"><input type="radio" name="wk-pick" value="' + (i + 1) + '"' + (wk.pick === i + 1 ? ' checked' : '') + (running ? ' disabled' : '') + '>' +
-        '<b>' + esc(t.title) + '</b><span>' + esc(t.why) + '</span><span class="muted">2.1 ' + esc(String(t.s21).replace(/^\s*2\.1[\s:：、]*/, '')) + '<br>2.2 ' + esc(String(t.s22).replace(/^\s*2\.2[\s:：、]*/, '')) + '</span>' +
+        '<b>' + esc(t.title) + '</b><span>' + esc(t.why) + '</span><span class="muted">上篇：' + esc(String(t.s21).replace(/^\s*2\.1[\s:：、]*/, '')) + '<br>下篇：' + esc(String(t.s22).replace(/^\s*2\.2[\s:：、]*/, '')) + '</span>' +
         (t.stocks && t.stocks.length ? '<span class="wk-stocks">' + t.stocks.map(x => '<em>' + esc(x) + '</em>').join('') + '</span>' : '') + '</label>').join('') +
         '<label class="wk-theme wk-custom' + (wk.pick === -1 ? ' on' : '') + '"><input type="radio" name="wk-pick" value="-1"' + (wk.pick === -1 ? ' checked' : '') + (running ? ' disabled' : '') + '><b>自定义专题</b>' +
-        '<span class="muted">输入题目，模型拟定提纲和检索词后照常写作</span><input type="text" class="dp-sel" id="wk-custom" maxlength="40" placeholder="例如：具身智能数据，采集训练两端发力" value="' + esc(wk.custom) + '"></label></div>';
+        '<span class="muted">输入题目，模型拟定提纲和检索词后照常撰写</span><input type="text" class="dp-sel" id="wk-custom" maxlength="40" placeholder="例如：具身智能数据，采集训练两端发力" value="' + esc(wk.custom) + '"></label></div>';
     } else tb = '<p class="note">' + (running && st0.stage === 'propose' ? '模型正在根据本周日报、新闻和公告提出 3 个专题候选…' : '还没有专题候选。每周五收盘后自动生成，也可以点右侧按钮现在生成。') + '</p>';
     h += sec('2', '选择本周专题', tb, pBtn);
     // 3 生成与下载
     let gb = '<div class="filters"><div class="f-group"><button type="button" class="btn-primary" data-wk="write"' + (running || wk.busy || !wk.pick || !themes.length ? ' disabled' : '') + '>' + (w && w.files.some(f => /docx$/.test(f.name)) ? '按所选专题重新生成' : '按所选专题生成周报') + '</button></div>' +
-      '<span class="muted dp-span">约 15–30 分钟：搜索公开资料 → 写 2.1 / 2.2 → 本周观点 → 回原网页截图 → 底稿 → Word</span></div>';
+      '<span class="muted dp-span">约 15–30 分钟：检索公开资料 → 撰写专题上下篇 → 提炼本周观点 → 截取原文证据 → 整理底稿 → 生成 Word</span></div>';
     if (running) gb += '<div id="wk-live" class="wk-live"></div>';
     else if (st0.stage === 'error') gb += '<p class="dp-err">' + esc(st0.msg || '出错') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
     else if (st0.stage === 'done') gb += '<p class="dp-ok">✓ ' + esc(st0.msg) + (st0.theme ? '：' + esc(st0.theme) : '') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
@@ -997,7 +997,7 @@ window.PAI_DEEP = function (api) {
         ['快报 · 公司', quickCompanyPrompt(defCo, null)], ['快报 · 公司（关联事件，从事件矩阵进入）', e < 0 ? '' : quickCompanyPrompt(defCo, e)],
         ['快报 · 行业', quickIndustryPrompt('物理AI')], ['入池报告', poolPrompt(defCo)],
         ['日报（素材 JSON 截断展示）', newsReportPrompt('日报', to, to).slice(0, 1500) + '…'],
-        ['周报', '周报由内网服务器的 pipeline/weekly_theme.py 生成（主题候选、2.1 / 2.2 写作、底稿截图），提示词见该脚本。']
+        ['周报', '周报由内网服务器的 pipeline/weekly_theme.py 生成（专题候选、专题上下篇撰写、原文截图与底稿），提示词见该脚本。']
       ],
       tools: TOOLS.map(t => t.function.name + '：' + t.function.description)
     };
