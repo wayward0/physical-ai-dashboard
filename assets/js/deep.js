@@ -19,8 +19,9 @@ window.PAI_DEEP = function (api) {
   const DEFAULT = { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', key: '', use: 'team' };
   let cfg = Object.assign({}, DEFAULT, store.get(CFG_KEY, {}));
   /* 团队接口：null = 还在检测，false = 连不上，{model, chat, link} = 可用。
-   * 内网地址走看板服务器的 /api/llm；GitHub Pages 等没有服务器的地方走公网转发（Cloudflare Worker，worker/llm-proxy.js），密钥都只在服务端 */
-  const PROXY = 'https://pai-llm.physical-ai-dash.workers.dev';
+   * 内网地址走看板服务器的 /api/llm；GitHub Pages 等没有服务器的地方走公网转发（Netlify Edge Function，netlify-proxy/），密钥都只在服务端。
+   * 不用 Cloudflare Worker：workers.dev 在国内被屏蔽 */
+  const PROXY = 'https://physical-ai-llm.netlify.app';
   let team = null;
   const useTeam = () => cfg.use !== 'own' && !!team;
   async function probe(url) {

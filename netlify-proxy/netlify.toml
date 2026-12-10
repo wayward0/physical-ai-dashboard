@@ -1,0 +1,3 @@
+# 物理AI行业看板 · 深度分析的大模型转发（Netlify Edge Function）
+[build]
+  publish = "public"
