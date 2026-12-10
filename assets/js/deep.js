@@ -18,17 +18,24 @@ window.PAI_DEEP = function (api) {
   const CFG_KEY = 'pai.llm', CACHE_KEY = 'pai.deep';
   const DEFAULT = { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', key: '', use: 'team' };
   let cfg = Object.assign({}, DEFAULT, store.get(CFG_KEY, {}));
-  /* 团队接口：null = 还在检测，false = 连不上，{model} = 可用 */
+  /* 团队接口：null = 还在检测，false = 连不上，{model, chat, link} = 可用。
+   * 内网地址走看板服务器的 /api/llm；GitHub Pages 等没有服务器的地方走公网转发（Cloudflare Worker，worker/llm-proxy.js），密钥都只在服务端 */
+  const PROXY = 'https://pai-llm.physical-ai-dash.workers.dev';
   let team = null;
   const useTeam = () => cfg.use !== 'own' && !!team;
+  async function probe(url) {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+      return r.ok && /json/.test(r.headers.get('content-type') || '') ? await r.json() : null;
+    } catch (e) { return null; } finally { clearTimeout(tm); }
+  }
   async function detectTeam() {
-    if (location.protocol === 'file:') team = false;
+    let j = location.protocol === 'file:' ? null : await probe('api/llm');
+    if (j && j.ok) team = { model: j.model, chat: 'api/llm/chat/completions', link: 'api/linkcheck', via: '团队接口' };
     else {
-      try {
-        const r = await fetch('api/llm', { cache: 'no-store' });
-        const j = r.ok && /json/.test(r.headers.get('content-type') || '') ? await r.json() : null;
-        team = j && j.ok ? { model: j.model } : false;
-      } catch (e) { team = false; }
+      j = await probe(PROXY + '/v1/health');
+      team = j && j.ok ? { model: j.model, chat: PROXY + '/v1/chat/completions', link: PROXY + '/linkcheck', via: '团队接口 · 公网转发' } : false;
     }
     if (root && st.err && /团队接口/.test(st.err)) { st.err = ''; drawOut(); }
   }
@@ -399,7 +406,7 @@ window.PAI_DEEP = function (api) {
     const tm = useTeam();
     const body = { model: tm ? team.model : cfg.model, messages: messages, temperature: 0.3, stream: true };
     if (tools && tools.length) { body.tools = tools; body.tool_choice = 'auto'; }
-    const res = await fetch(tm ? 'api/llm/chat/completions' : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
+    const res = await fetch(tm ? team.chat : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST', signal: signal,
       headers: tm ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
       body: JSON.stringify(body)
@@ -501,8 +508,11 @@ window.PAI_DEEP = function (api) {
       if (!team) st.links.forEach(x => { if (x.s === 'wait') { x.s = 'warn'; x.why = '来自看板素材；这里连不上内网服务器，未能检查能否打开'; } });
       else {
         try {
-          const r = await fetch('api/linkcheck', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls: good }) });
-          const j = r.ok ? await r.json() : {};
+          const j = {};
+          for (let i = 0; i < good.length; i += 20) {   /* 公网转发每次最多查 20 个 */
+            const r = await fetch(team.link, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls: good.slice(i, i + 20) }) });
+            if (r.ok) Object.assign(j, await r.json());
+          }
           st.links.forEach(x => {
             const v = j[x.u];
             if (x.s !== 'wait') return;
@@ -522,7 +532,7 @@ window.PAI_DEEP = function (api) {
   async function generate() {
     if (st.running) return;
     if (!useTeam() && !cfg.key) {
-      st.err = team === null ? '正在检测团队接口，请稍候再点。' : '深度分析使用团队的大模型接口，只能在内网地址 http://172.18.2.2:8765 打开使用。';
+      st.err = team === null ? '正在检测团队接口，请稍候再点。' : '连不上大模型转发服务：内网请用 http://172.18.2.2:8765 打开；在公网（GitHub Pages）上，转发服务的地址在国内网络可能无法访问，可换内网地址或稍后再试。';
       draw(); return;
     }
     const s = spec();
@@ -556,7 +566,7 @@ window.PAI_DEEP = function (api) {
         break;
       }
       st.md = final;
-      st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + (useTeam() ? team.model + '（团队接口）' : cfg.model);
+      st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + (useTeam() ? team.model + '（' + team.via + '）' : cfg.model);
       if (final) {
         const all = cacheAll();
         all[key] = { md: final, meta: st.meta, log: st.log };
