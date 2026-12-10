@@ -16,8 +16,8 @@ window.PAI_DEEP = function (api) {
 
   /* ───────────── 接口设置 ───────────── */
   const CFG_KEY = 'pai.llm', CACHE_KEY = 'pai.deep';
-  const DEFAULT = { base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', key: '', use: 'team' };
-  let cfg = Object.assign({}, DEFAULT, store.get(CFG_KEY, {}));
+  /* 只走团队接口（内网服务器 / Cloudflare / Netlify 转发到百炼 Token Plan），不再支持浏览器里自填密钥直连 */
+  try { localStorage.removeItem(CFG_KEY); } catch (e) { /* 无痕模式等 */ }
   /* 团队接口：null = 还在检测，false = 连不上，{model, chat, link} = 可用。
    * 内网地址走看板服务器的 /api/llm；GitHub Pages 等没有服务器的地方走公网转发，密钥都只在服务端：
    * 优先 Cloudflare Worker（worker/，不限时长，但 workers.dev 在国内要开 VPN 才能访问），
@@ -25,7 +25,7 @@ window.PAI_DEEP = function (api) {
   const CF = 'https://pai-llm.physical-ai-dash.workers.dev';
   const PROXY = 'https://physical-ai-llm.netlify.app';
   let team = null;
-  const useTeam = () => cfg.use !== 'own' && !!team;
+  const useTeam = () => !!team;
   async function probe(url, ms) {
     const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms || 8000);
     try {
@@ -445,14 +445,15 @@ window.PAI_DEEP = function (api) {
   /* ───────────── 调用大模型（流式，支持工具调用） ───────────── */
   async function chat(messages, tools, onText, onThink, signal, noThink) {
     const tm = useTeam();
-    const body = { model: tm ? team.model : cfg.model, messages: messages, temperature: 0.3, stream: true };
+    if (!tm) throw new Error('连不上团队大模型接口');
+    const body = { model: team.model, messages: messages, temperature: 0.3, stream: true };
     if (tools && tools.length) { body.tools = tools; body.tool_choice = 'auto'; }
     if (noThink) body.enable_thinking = false;   /* 续写时关掉思考阶段：公网转发单次响应约 60 秒上限，要尽快开始输出 */
     let res;
     try {
-      res = await fetch(tm ? team.chat : cfg.base.replace(/\/+$/, '') + '/chat/completions', {
+      res = await fetch(team.chat, {
         method: 'POST', signal: signal,
-        headers: tm ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
     } catch (e) {
@@ -591,7 +592,7 @@ window.PAI_DEEP = function (api) {
 
   async function generate() {
     if (st.running) return;
-    if (!useTeam() && !cfg.key) {
+    if (!useTeam()) {
       st.err = team === null ? '正在检测团队接口，请稍候再点。' : '连不上大模型转发服务：内网请用 http://172.18.2.2:8765 打开；在公网（GitHub Pages）上，转发服务的地址在国内网络可能无法访问，可换内网地址或稍后再试。';
       draw(); return;
     }
@@ -640,7 +641,7 @@ window.PAI_DEEP = function (api) {
         break;
       }
       st.md = final;
-      st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + (useTeam() ? team.model + '（' + team.via + '）' : cfg.model);
+      st.meta = new Date().toLocaleString('zh-CN', { hour12: false }) + ' · ' + team.model + '（' + team.via + '）';
       if (final) {
         const all = cacheAll();
         all[key] = { md: final, meta: st.meta, log: st.log, sp: { type: s.t, obj: s.o, co: s.o === '公司' ? L.pool[st.co].c : '', ind: st.ind, focus: s.f, ev: s.ev != null ? L.events[s.ev].name : '', day: st.day, label: s.label, at: Date.now() } };
