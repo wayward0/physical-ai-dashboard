@@ -61,6 +61,7 @@ def status(wdir: Path, **kw):
 
 LIVE: dict = {"file": None, "streams": {}}   # 写作过程实时落盘（可多路并行），内网页面轮询显示
 LIVE_LOCK = threading.Lock()
+LIVE_ORDER: list = []   # 并行撰写时两节在页面上的先后（按专题里的顺序，而不是谁先开始）
 
 
 def live_to(wdir: Path | None, tag: str = ""):
@@ -74,7 +75,7 @@ def live_to(wdir: Path | None, tag: str = ""):
 def _live_write():
     if LIVE["file"]:
         LIVE["file"].parent.mkdir(parents=True, exist_ok=True)
-        order = ["专题候选", "自定义专题", "专题提纲", "专题上篇", "专题下篇", "本周观点与投资建议"]
+        order = ["专题候选", "自定义专题", "专题提纲"] + LIVE_ORDER + ["本周观点与投资建议"]
         ss = sorted((dict(tag=k, **v) for k, v in LIVE["streams"].items()), key=lambda x: order.index(x["tag"]) if x["tag"] in order else 99)
         first = ss[0] if ss else {"tag": "", "think": "", "text": "", "done": False}
         d = {"streams": ss, "tag": first["tag"], "think": first["think"], "text": first["text"], "done": all(x["done"] for x in ss) if ss else False, "t": time.time()}
@@ -122,8 +123,12 @@ def llm(prompt: str, system: str = "", think: bool = True, tries: int = 3, budge
     raise RuntimeError("模型连续调用失败")
 
 
+QUOTE_FIX = re.compile(r'(?<=[\u4e00-\u9fff，。；：、（）])"([^"\n{}\[\],:]{1,40})"(?=[\u4e00-\u9fff，。；：、（）])')
+
+
 def jparse(s: str):
     s = re.sub(r"^```(?:json)?|```$", "", s.strip(), flags=re.M).strip()
+    s = QUOTE_FIX.sub(r"「\1」", s)   # 中文句子里夹的英文引号会把 JSON 弄坏，换成中文引号
     i, j = min([x for x in (s.find("{"), s.find("[")) if x >= 0]), max(s.rfind("}"), s.rfind("]"))
     return json.loads(s[i:j + 1])
 
@@ -151,7 +156,7 @@ PROPOSE = """你是华西证券计算机行业分析师，正在准备本周（{
 
 下面是本周素材：日报、新闻标题、重要公告、券商研报标题。请提出 3 个候选专题，彼此方向要有区别（例如一个产业事件驱动、一个技术趋势、一个政策或海外映射）。
 
-只输出 JSON：
+只输出 JSON（文字中需要引号时一律用中文引号「」，不要用英文双引号）：
 {{"themes":[{{"title":"周报标题，格式同“链上资产，RWA应用深”，8~16 字，两个短语用逗号隔开",
 "why":"为什么本周写这个（2~3 句，引用本周具体事件）",
 "s21":"2.1 节标题与要点（一句话）","s22":"2.2 节标题与要点（一句话）",
@@ -184,8 +189,7 @@ def material(date: dt.date) -> tuple[str, dict]:
 
 
 P_STEPS = ["读取本周素材", "模型提出候选"]
-W_STEPS = ["拟定检索词", "检索公开资料", "提取原文段落", "拟定专题提纲", "撰写专题上下篇", "提炼观点与建议", "截取原文证据", "整理底稿", "生成 Word"]
-PART = {1: "专题上篇", 2: "专题下篇"}
+W_STEPS = ["拟定检索词", "检索公开资料", "提取原文段落", "拟定专题提纲", "撰写专题正文", "提炼观点与建议", "截取原文证据", "整理底稿", "生成 Word"]
 
 
 def propose(date: dt.date):
@@ -294,14 +298,14 @@ def digest(srcs: list[dict], words: list[str], cap: int = 2600) -> str:
 
 
 # ───────────── 写作 ─────────────
-OUTLINE = """你是华西证券计算机行业分析师，本周行业周报专题是「{title}」，分上下两篇（2.1、2.2）。
-上篇方向：{s21}
-下篇方向：{s22}
-请先通读下面的资料，为两篇定好提纲，保证两篇分工清楚、内容不重复，每个小节都有资料支撑。
-只输出 JSON：
-{{"s1":{{"title":"上篇标题（10~22 字，观点句）","lead":"导语要点（一句话）","subs":[{{"title":"2.1.1 小节标题","points":["要点句1","要点句2"],"sources":["S3","S7"]}}]}},
- "s2":{{"title":"下篇标题","lead":"导语要点","subs":[{{"title":"2.2.1 小节标题","points":["…"],"sources":["…"]}}]}}}}
-每篇 2~3 个小节；sources 写这一小节要用的资料编号（S 开头）。
+OUTLINE = """你是华西证券计算机行业分析师，本周行业周报专题是「{title}」，正文分 2.1、2.2 两节。
+第一节（2.1）方向：{s21}
+第二节（2.2）方向：{s22}
+请先通读下面的资料，为两节定好提纲，保证两节分工清楚、内容不重复，每个小节都有资料支撑。
+只输出 JSON（文字中需要引号时一律用中文引号「」，不要用英文双引号）：
+{{"s1":{{"title":"2.1 节标题（10~22 字，观点句）","lead":"导语要点（一句话）","subs":[{{"title":"2.1.1 小节标题","points":["要点句1","要点句2"],"sources":["S3","S7"]}}]}},
+ "s2":{{"title":"2.2 节标题","lead":"导语要点","subs":[{{"title":"2.2.1 小节标题","points":["…"],"sources":["…"]}}]}}}}
+每节 2~3 个小节；sources 写这一小节要用的资料编号（S 开头）。
 
 资料：
 {digest}"""
@@ -334,7 +338,7 @@ WRITE = """你是华西证券计算机行业分析师，正在写本周行业周
 SUMMARY = """下面是本周行业周报专题「{title}」的 2.1、2.2 两节正文。请写：
 1. 本周观点（放在首页和第 1 部分）：{k} 条，每条一个加粗标题（10~20 字观点句）+ 一段 150~250 字的正文，概括 2.1、2.2 的核心结论；最后一条之后是投资建议。
 2. 投资建议（2.3）：一段 150~250 字，说明逻辑和关注方向；然后给受益标的分组（2~4 组，每组一个方向名 + 标的名称，用“、”隔开），标的只能从候选名单里选。
-只输出 JSON：
+只输出 JSON（文字中需要引号时一律用中文引号「」，不要用英文双引号）：
 {{"summary":[{{"head":"标题","text":"正文"}}],"invest_text":"投资建议段落","invest":[["方向","标的1、标的2"]]}}
 
 候选标的：{stocks}
@@ -447,7 +451,7 @@ def write(date: dt.date, pick: int | None, custom: str | None):
     if custom:
         status(wdir, stage="write", msg="正在为自定义主题拟定提纲和检索词", theme=custom)
         live_to(wdir)
-        t = ask_json((f"本周计算机行业周报专题题目是「{custom}」。只输出 JSON："
+        t = ask_json((f"本周计算机行业周报专题题目是「{custom}」。只输出 JSON（文字里的引号用「」）："
                        '{"title":"周报标题（8~16 字，两个短语逗号隔开）","s21":"2.1 节标题与要点","s22":"2.2 节标题与要点",'
                        '"keywords":["4~6 个中文检索词"],"stocks":[]}'), think=False, tag="自定义专题")
         t["stocks"] = []
@@ -473,8 +477,8 @@ def write(date: dt.date, pick: int | None, custom: str | None):
     ids = {f"{s['id']}-P{b['i']}": (s, b) for s in srcs for b in s["blocks"]}
     ids.update({f"{s['id']}-I{im['i']}": (s, im) for s in srcs for im in s["images"]})
 
-    # 先定提纲（两篇分工、各用哪些资料），再两篇同时撰写——比先写上篇再写下篇快一倍
-    status(wdir, msg=f"正在通读 {len(srcs)} 篇资料，拟定上下篇提纲", step=3)
+    # 先定提纲（两节分工、各用哪些资料），再两节同时撰写——比一节写完再写另一节快一倍
+    status(wdir, msg=f"正在通读 {len(srcs)} 篇资料，拟定专题提纲", step=3)
     live_to(wdir)
     ol = unmd(ask_json(OUTLINE.format(title=t["title"], s21=t["s21"], s22=t["s22"], digest=dig), budget=2500, tag="专题提纲"))
     log("提纲", ol["s1"]["title"], "|", ol["s2"]["title"])
@@ -485,6 +489,7 @@ def write(date: dt.date, pick: int | None, custom: str | None):
 
     def one(n: int):
         o, other = ol[f"s{n}"], ol[f"s{3 - n}"]
+        name = NAME[n]
         use = [by_id[i] for u in o.get("subs", []) for i in u.get("sources", []) if i in by_id]
         use = list(dict.fromkeys(x["id"] for x in use))
         sub_srcs = [by_id[i] for i in use]
@@ -493,18 +498,23 @@ def write(date: dt.date, pick: int | None, custom: str | None):
         d = digest(sub_srcs, words, cap=3200)
         for attempt in range(2):
             sec = unmd(parse_sec(llm(WRITE.format(title=t["title"], no=f"2.{n}", n=n, plan=plan_txt(o), other=plan_txt(other), digest=d),
-                                     budget=1200, tag=PART[n])))
+                                     budget=1200, tag=name)))
             sec["title"] = sec["title"] or o["title"]
             probs = check(sec, ids)
-            log(PART[n], sec["title"], chars(sec), "字", f"无引用段落 {len(probs)}")
+            log(name, chars(sec), "字", f"无引用段落 {len(probs)}")
             if chars(sec) >= 2300:
                 break
-            log(PART[n], "篇幅不足，重写")
+            log(name, "篇幅不足，重写")
         for sub in sec["subs"]:   # 没有引用的段落删掉（底稿要求每段可追溯）
             sub["blocks"] = [b for b in sub["blocks"] if b["type"] != "para" or b["cite"]]
         return sec
 
-    status(wdir, msg=f"正在同时撰写上篇「{ol['s1']['title']}」和下篇「{ol['s2']['title']}」", step=4)
+    # 页面上用两节的实际标题称呼它们
+    NAME = {1: ol["s1"]["title"][:30], 2: ol["s2"]["title"][:30]}
+    if NAME[1] == NAME[2]:
+        NAME = {1: "2.1 " + NAME[1], 2: "2.2 " + NAME[2]}
+    LIVE_ORDER[:] = [NAME[1], NAME[2]]
+    status(wdir, msg=f"正在同时撰写「{ol['s1']['title']}」和「{ol['s2']['title']}」两节", step=4)
     live_to(wdir)
     with ThreadPoolExecutor(2) as ex:
         secs = list(ex.map(one, (1, 2)))

@@ -520,7 +520,7 @@ window.PAI_DEEP = function (api) {
     快报: '600 字以内的要点速览：一句话结论 + 3–5 条关键事实 + 风险提示。',
     入池报告: '对照看板的入池标准（业务相关性、收入占比、上市时间、流动性、研报覆盖）逐项列出是否符合，附当前分层、估值财务速览和待核实事项。',
     日报: '分海外行业要闻、国内行业要闻（各至少 3 条）和池内公司当日公告（2–3 条）；内容只来自新闻和公司公告，不引用券商研报，重新撰写，每条附来源链接，生成后自动校验链接能否打开。',
-    周报: '按团队周报模板生成 Word + 文字图片底稿 + 数据底稿。每周五收盘后自动更新第 3 部分行情数据（申万计算机）并给出 3 个专题候选；选定专题后，模型检索公开资料，撰写专题上下篇、投资建议和本周观点，每段正文都对应底稿里的“链接 + 原文截图”；第 4、5 部分汇总本周日报的公告和新闻。只在内网生成和下载。'
+    周报: '按团队周报模板生成 Word + 文字图片底稿 + 数据底稿。每周五收盘后自动更新第 3 部分行情数据（申万计算机）并给出 3 个专题候选；选定专题后，模型检索公开资料，撰写专题正文、投资建议和本周观点，每段正文都对应底稿里的“链接 + 原文截图”；第 4、5 部分汇总本周日报的公告和新闻。只在内网生成和下载。'
   };
   const newsDays = () => Array.from(new Set(L.news.map(n => n.t.slice(0, 10)))).sort().reverse();
   const defCo = Math.max(0, findCo('宇树科技'));
@@ -843,7 +843,7 @@ window.PAI_DEEP = function (api) {
       const caret = open ? '<span class="dp-caret"></span>' : '';
       if (k === 'title') out.push(type === 'figure' ? '<p class="dp-fig">［图］' + esc(v) + caret + '</p>' : /^\d\.\d\.\d/.test(v) ? '<h5>' + esc(v) + caret + '</h5>' : '<h4>' + esc(v) + caret + '</h4>');
       else if (k === 'lead' || k === 'head' || (k === 'text' && type === 'point')) out.push('<p><b>' + esc(v) + '</b>' + caret + '</p>');
-      else if (k === 's21' || k === 's22') out.push('<p class="muted">' + (k === 's21' ? '上篇：' : '下篇：') + esc(v) + caret + '</p>');
+      else if (k === 's21' || k === 's22') out.push('<p class="muted">' + '· ' + esc(v) + caret + '</p>');
       else out.push('<p>' + esc(v) + caret + '</p>');
       if (k === 'text') type = '';
     }
@@ -875,7 +875,7 @@ window.PAI_DEEP = function (api) {
     if (keepT || !pre) box.querySelectorAll('.dp-think pre, .dp-streams .dp-md.is-live').forEach(x => { x.scrollTop = x.scrollHeight; });   /* 跟着最新输出滚动 */
     const nc = box.querySelector('.dp-console'); if (nc && keepC) nc.scrollTop = nc.scrollHeight;
   }
-  const FILE_META = f => /数据底稿/.test(f) ? ['XLSX', '数据底稿', '第 3 部分行情数据，Excel 原生图表'] : /底稿/.test(f) ? ['XLSX', '文字图片底稿', '专题上下篇引用的公开资料，按引用顺序“链接 + 原文截图”；另附本周日报截图'] : ['DOCX', 'Word 周报', '团队模板：封面、目录、正文 1–7 部分'];
+  const FILE_META = f => /数据底稿/.test(f) ? ['XLSX', '数据底稿', '第 3 部分行情数据，Excel 原生图表'] : /底稿/.test(f) ? ['XLSX', '文字图片底稿', '专题正文引用的公开资料，按引用顺序“链接 + 原文截图”；另附本周日报截图'] : ['DOCX', 'Word 周报', '团队模板：封面、目录、正文 1–7 部分'];
   const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
   function drawWeekly(box) {
     if (wk.err === 'off') {
@@ -900,7 +900,7 @@ window.PAI_DEEP = function (api) {
     let tb = '';
     if (themes.length) {
       tb = '<div class="wk-themes">' + themes.map((t, i) => '<label class="wk-theme' + (wk.pick === i + 1 ? ' on' : '') + '"><input type="radio" name="wk-pick" value="' + (i + 1) + '"' + (wk.pick === i + 1 ? ' checked' : '') + (running ? ' disabled' : '') + '>' +
-        '<b>' + esc(t.title) + '</b><span>' + esc(t.why) + '</span><span class="muted">上篇：' + esc(String(t.s21).replace(/^\s*2\.1[\s:：、]*/, '')) + '<br>下篇：' + esc(String(t.s22).replace(/^\s*2\.2[\s:：、]*/, '')) + '</span>' +
+        '<b>' + esc(t.title) + '</b><span>' + esc(t.why) + '</span><span class="muted">· ' + esc(String(t.s21).replace(/^\s*2\.1[\s:：、]*/, '')) + '<br>· ' + esc(String(t.s22).replace(/^\s*2\.2[\s:：、]*/, '')) + '</span>' +
         (t.stocks && t.stocks.length ? '<span class="wk-stocks">' + t.stocks.map(x => '<em>' + esc(x) + '</em>').join('') + '</span>' : '') + '</label>').join('') +
         '<label class="wk-theme wk-custom' + (wk.pick === -1 ? ' on' : '') + '"><input type="radio" name="wk-pick" value="-1"' + (wk.pick === -1 ? ' checked' : '') + (running ? ' disabled' : '') + '><b>自定义专题</b>' +
         '<span class="muted">输入题目，模型拟定提纲和检索词后照常撰写</span><input type="text" class="dp-sel" id="wk-custom" maxlength="40" placeholder="例如：具身智能数据，采集训练两端发力" value="' + esc(wk.custom) + '"></label></div>';
@@ -908,7 +908,7 @@ window.PAI_DEEP = function (api) {
     h += sec('2', '选择本周专题', tb, pBtn);
     // 3 生成与下载
     let gb = '<div class="filters"><div class="f-group"><button type="button" class="btn-primary" data-wk="write"' + (running || wk.busy || !wk.pick || !themes.length ? ' disabled' : '') + '>' + (w && w.files.some(f => /docx$/.test(f.name)) ? '按所选专题重新生成' : '按所选专题生成周报') + '</button></div>' +
-      '<span class="muted dp-span">约 5–8 分钟：检索公开资料 → 撰写专题上下篇 → 提炼本周观点 → 截取原文证据 → 整理底稿 → 生成 Word</span></div>';
+      '<span class="muted dp-span">约 5–8 分钟：检索公开资料 → 拟定提纲并撰写专题正文 → 提炼本周观点 → 截取原文证据 → 整理底稿 → 生成 Word</span></div>';
     if (running) gb += '<div id="wk-live" class="wk-live"></div>';
     else if (st0.stage === 'error') gb += '<p class="dp-err">' + esc(st0.msg || '出错') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
     else if (st0.stage === 'done') gb += '<p class="dp-ok">✓ ' + esc(st0.msg) + (st0.theme ? '：' + esc(st0.theme) : '') + '<span class="muted">　' + esc(st0.t || '') + '</span></p>';
@@ -1019,7 +1019,7 @@ window.PAI_DEEP = function (api) {
         ['快报 · 公司', quickCompanyPrompt(defCo, null)], ['快报 · 公司（关联事件，从事件矩阵进入）', e < 0 ? '' : quickCompanyPrompt(defCo, e)],
         ['快报 · 行业', quickIndustryPrompt('物理AI')], ['入池报告', poolPrompt(defCo)],
         ['日报（素材 JSON 截断展示）', newsReportPrompt('日报', to, to).slice(0, 1500) + '…'],
-        ['周报', '周报由内网服务器的 pipeline/weekly_theme.py 生成（专题候选、专题上下篇撰写、原文截图与底稿），提示词见该脚本。']
+        ['周报', '周报由内网服务器的 pipeline/weekly_theme.py 生成（专题候选、专题正文撰写、原文截图与底稿），提示词见该脚本。']
       ],
       tools: TOOLS.map(t => t.function.name + '：' + t.function.description)
     };
