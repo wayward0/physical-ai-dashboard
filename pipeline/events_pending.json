@@ -166,5 +166,41 @@
   "url": "https://www.ithome.com/1/039/928.htm",
   "key": "字节|seedance3.0",
   "status": "pending"
+ },
+ {
+  "id": "s3016fec0",
+  "d": "2026-12-09",
+  "name": "特斯拉发布2026年假日更新 推送完全自动驾驶v15并扩展Grok支持",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "问财·特斯拉",
+  "url": "http://app3.myzaker.com/news/article.php?pk=6b1a1cc58e9f09756c0ea36c",
+  "key": "特斯拉|特斯拉发布2026年",
+  "status": "pending"
+ },
+ {
+  "id": "se5ddc92a",
+  "d": "2026-12-11",
+  "name": "宇树开源机器人技能框架Unitree RobotSkills",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·每日经济新闻",
+  "url": "https://tech.hexun.com/2026-12-11/225412893.html",
+  "key": "宇树|宇树开源机器人技能框",
+  "status": "pending"
+ },
+ {
+  "id": "sbe6b5ed4",
+  "d": "2026-12-11",
+  "name": "一句话让机器人学会画画、下棋！宇树开源机器人技能框架：无需训练模型",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·ZAKER新闻",
+  "url": "http://app3.myzaker.com/news/article.php?pk=6b1bec148e9f094c3b1b4fe0",
+  "key": "宇树|一句话让机器人学会画",
+  "status": "pending"
  }
 ]
