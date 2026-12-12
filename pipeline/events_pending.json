@@ -202,5 +202,41 @@
   "url": "http://app3.myzaker.com/news/article.php?pk=6b1bec148e9f094c3b1b4fe0",
   "key": "宇树|一句话让机器人学会画",
   "status": "pending"
+ },
+ {
+  "id": "s33960c8d",
+  "d": "2026-12-13",
+  "name": "特斯拉“史上最低调发布会”？量产版Cybercab正式亮相 取消方向盘和踏板",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "问财·财联社",
+  "url": "https://api3.cls.cn/share/article/2473934?os=web&sv=888&app=",
+  "key": "特斯拉|cybercab",
+  "status": "pending"
+ },
+ {
+  "id": "sa068f307",
+  "d": "2026-12-12",
+  "name": "降低具身智能落地门槛，宇树开源 Unitree RobotSkills 机器人技能框架",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·电子发烧友网",
+  "url": "https://www.elecfans.com/d/9036165.html",
+  "key": "宇树|降低具身智能落地门槛",
+  "status": "pending"
+ },
+ {
+  "id": "s9797040c",
+  "d": "2026-12-12",
+  "name": "宇树科技开源RobotSkills框架：自然语言驱动多机器人自主执行10项技能",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·中关村在线",
+  "url": "http://news.10jqka.com.cn/19700122/c682818273.shtml",
+  "key": "宇树|宇树科技开源robo",
+  "status": "pending"
  }
 ]
