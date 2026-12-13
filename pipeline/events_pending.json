@@ -238,5 +238,41 @@
   "url": "http://news.10jqka.com.cn/19700122/c682818273.shtml",
   "key": "宇树|宇树科技开源robo",
   "status": "pending"
+ },
+ {
+  "id": "s4f10667b",
+  "d": "2026-12-13",
+  "name": "AI 资讯日报 | 2026年12月12日：OpenAI 发布 GPT-6.3 Astra，原生",
+  "co": "OpenAI",
+  "type": "开源发布",
+  "origin": "海外",
+  "src": "问财·起/年，写一次发全网",
+  "url": "https://blog.csdn.net/IT_ORACLE/article/details/172352898",
+  "key": "OpenAI|ai资讯日报2026",
+  "status": "pending"
+ },
+ {
+  "id": "se7b29384",
+  "d": "2026-12-13",
+  "name": "一句话让机器人学会绘画、下棋：宇树 UnitreeRobotSkills 技能库开源，无需训练模",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·市场资讯",
+  "url": "http://finance.sina.com.cn/wm/2026-12-13/doc-inkcxwxv5300024.shtml",
+  "key": "宇树|国内动态一句话让机器",
+  "status": "pending"
+ },
+ {
+  "id": "saaa9de2b",
+  "d": "2026-12-13",
+  "name": "一句话让机器人学会绘画、下棋:宇树 UnitreeRobotSkills 技能库开源",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·市场资讯",
+  "url": "https://app.myzaker.com/news/article.php?pk=6b1dfe2fb15ec0417618c528",
+  "key": "宇树|一句话让机器人学会绘",
+  "status": "pending"
  }
 ]
