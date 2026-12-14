@@ -274,5 +274,41 @@
   "url": "https://app.myzaker.com/news/article.php?pk=6b1dfe2fb15ec0417618c528",
   "key": "宇树|一句话让机器人学会绘",
   "status": "pending"
+ },
+ {
+  "id": "s3d93ee03",
+  "d": "2026-12-14",
+  "name": "特斯拉宣布FSD将上线阿根廷等南美四国，全球可用市场增至23个",
+  "co": "特斯拉",
+  "type": "产品发布",
+  "origin": "海外",
+  "src": "问财·网通社",
+  "url": "https://auto.ifeng.com/c/8yqJeZTguu9",
+  "key": "特斯拉|fsd",
+  "status": "pending"
+ },
+ {
+  "id": "s8ea156a0",
+  "d": "2026-12-14",
+  "name": "一键调用机器人技能！宇树开源Unitree RobotSkills技能库",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·cici",
+  "url": "https://news.mydrivers.com/1/1173/1173129.htm",
+  "key": "宇树|一键调用机器人技能宇",
+  "status": "pending"
+ },
+ {
+  "id": "s20a163a7",
+  "d": "2026-12-14",
+  "name": "宇树开源 Unitree RobotSkills 技能库，可一键调用机器人技能",
+  "co": "宇树",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·网易",
+  "url": "https://news.t0001.com/hot/202612/1478292.html",
+  "key": "宇树|宇树开源unitre",
+  "status": "pending"
  }
 ]
