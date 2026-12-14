@@ -25,5 +25,18 @@
   "key": "字节|豆包",
   "auto": true,
   "review": "待复核"
+ },
+ {
+  "id": "sf03ee362",
+  "d": "2026-12-14",
+  "name": "字节发布新一代3D生成大模型Seed3D 3.0",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·财闻、问财·看点资讯",
+  "url": "http://news.10jqka.com.cn/19700122/c682868268.shtml",
+  "key": "字节|字节发布新一代3d生",
+  "auto": true,
+  "review": "待复核"
  }
 ]

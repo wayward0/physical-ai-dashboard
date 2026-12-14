@@ -310,5 +310,17 @@
   "url": "https://news.t0001.com/hot/202612/1478292.html",
   "key": "宇树|宇树开源unitre",
   "status": "pending"
+ },
+ {
+  "id": "s393f7883",
+  "d": "2026-12-14",
+  "name": "字节发布3D生成大模型Seed3D3.0",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "36氪",
+  "url": "https://36kr.com/newsflashes/4112074762897157?f=rss",
+  "key": "字节|d3.0",
+  "status": "pending"
  }
 ]
