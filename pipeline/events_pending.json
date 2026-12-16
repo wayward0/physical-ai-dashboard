@@ -322,5 +322,29 @@
   "url": "https://36kr.com/newsflashes/4112074762897157?f=rss",
   "key": "字节|d3.0",
   "status": "pending"
+ },
+ {
+  "id": "sa3aed874",
+  "d": "2026-12-16",
+  "name": "火山引擎发布3D生成模型Seed3D 3.0",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "东方财富",
+  "url": "https://finance.eastmoney.com/a/202612163956847328.html",
+  "key": "字节|火山引擎发布3d生成",
+  "status": "pending"
+ },
+ {
+  "id": "sfe588bf6",
+  "d": "2026-12-16",
+  "name": "字节，发布世界模型",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·科创板日报",
+  "url": "https://mp.weixin.qq.com/s?__biz=Mzg4MTEyNzc4Mg==&chksm=ced0b7454cb6ff2abc195e2975d33992ba55c9790a59d74408609f3b32e641df53cbfc39baad&idx=1&mid=2247658744&sn=536a40f6c7ab2e8fd6e942f560ebaa49",
+  "key": "字节|字节发布世界模型",
+  "status": "pending"
  }
 ]

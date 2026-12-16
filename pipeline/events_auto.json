@@ -38,5 +38,18 @@
   "key": "字节|字节发布新一代3d生",
   "auto": true,
   "review": "待复核"
+ },
+ {
+  "id": "sab1bad0d",
+  "d": "2026-12-16",
+  "name": "刚刚，Seedance2.6正式发布！视频模型史上最卷一周，3.0已在路上",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·新浪财经网、问财·财联社、问财·时代财经",
+  "url": "https://t.cj.sina.com.cn/articles/view/1642720480/61e9ece002001qtku",
+  "key": "字节|seedance2.6",
+  "auto": true,
+  "review": "待复核"
  }
 ]
