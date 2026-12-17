@@ -346,5 +346,17 @@
   "url": "https://mp.weixin.qq.com/s?__biz=Mzg4MTEyNzc4Mg==&chksm=ced0b7454cb6ff2abc195e2975d33992ba55c9790a59d74408609f3b32e641df53cbfc39baad&idx=1&mid=2247658744&sn=536a40f6c7ab2e8fd6e942f560ebaa49",
   "key": "字节|字节发布世界模型",
   "status": "pending"
+ },
+ {
+  "id": "se8b67167",
+  "d": "2026-12-17",
+  "name": "AI智能体周报：火山引擎发布3D生成模型Seed3D 3.0；原小米媒介总监方芳加盟章鱼动力；百",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·i黑马",
+  "url": "https://mp.weixin.qq.com/s?__biz=MTA3NDM1MzUwMQ==&chksm=720c83dad42d632828edb484c89a43197b968fb08a9548ca26f23a4d49717ed46e4b8e603674&idx=2&mid=2652173928&sn=8fa5740083ad693d7c8672d1c3aeb5c4",
+  "key": "字节|ai智能体周报火山引",
+  "status": "pending"
  }
 ]
