@@ -370,5 +370,17 @@
   "url": "https://www.ithome.com/1/044/140.htm",
   "key": "华为|乾崑",
   "status": "pending"
+ },
+ {
+  "id": "sc211c048",
+  "d": "2026-12-19",
+  "name": "新商业周报 | 字节大模型业务ARR破500亿；冰雪户外品牌坦博尔上市；Apple智能在中国上线",
+  "co": "字节",
+  "type": "IPO",
+  "origin": "国内",
+  "src": "问财·第一财经商业数据中心",
+  "url": "https://www.163.com/dy/article/LEHK3QTE051998O7.html",
+  "key": "字节|新商业周报字节大模型",
+  "status": "pending"
  }
 ]

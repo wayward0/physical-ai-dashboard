@@ -51,5 +51,18 @@
   "key": "字节|seedance2.6",
   "auto": true,
   "review": "待复核"
+ },
+ {
+  "id": "s47a25a98",
+  "d": "2026-12-19",
+  "name": "中科曙光发布新一代旗舰超节点；DeepSeek发布V4.1-Flash-1214；豆包发布世界模",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·钛媒体APP、问财·打开网易新闻",
+  "url": "https://m.163.com/dy/article/LEH8EOL305118O92.html",
+  "key": "字节|豆包",
+  "auto": true,
+  "review": "待复核"
  }
 ]
