@@ -382,5 +382,29 @@
   "url": "https://www.163.com/dy/article/LEHK3QTE051998O7.html",
   "key": "字节|新商业周报字节大模型",
   "status": "pending"
+ },
+ {
+  "id": "s4956e350",
+  "d": "2026-12-20",
+  "name": "英伟达发布SuperSONIC，探索人形机器人领域的FSD，",
+  "co": "英伟达",
+  "type": "产品发布",
+  "origin": "海外",
+  "src": "问财·蓝天白云",
+  "url": "https://www.jiuyangongshe.com/a/fe9751cfd6644b72a3ff1407b756c3f5",
+  "key": "英伟达|英伟达发布super",
+  "status": "pending"
+ },
+ {
+  "id": "s324f605a",
+  "d": "2026-12-18",
+  "name": "机器人年度调研：特斯拉量产节奏，大模型重构机器人研发链路",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "问财·调研纪要更新",
+  "url": "http://news.10jqka.com.cn/19700122/c683054226.shtml",
+  "key": "特斯拉|机器人年度调研特斯拉",
+  "status": "pending"
  }
 ]
