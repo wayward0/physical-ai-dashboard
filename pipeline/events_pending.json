@@ -430,5 +430,17 @@
   "url": "https://www.chinaz.com/2026/1214/1794427.shtml",
   "key": "宇树|一键调用机器人技能宇",
   "status": "pending"
+ },
+ {
+  "id": "s03964655",
+  "d": "2026-12-22",
+  "name": "机构：OpenAI推出新一代通用大模型GPT-Ada，机器人大脑泛化能力快速提升",
+  "co": "OpenAI",
+  "type": "模型发布",
+  "origin": "海外",
+  "src": "问财·财闻",
+  "url": "http://news.10jqka.com.cn/19700122/c683155426.shtml",
+  "key": "OpenAI|机构openai推出",
+  "status": "pending"
  }
 ]
