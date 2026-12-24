@@ -454,5 +454,17 @@
   "url": "http://news.10jqka.com.cn/19700122/c683220160.shtml",
   "key": "英伟达|英伟达发布全身统一控",
   "status": "pending"
+ },
+ {
+  "id": "s12c60003",
+  "d": "2026-12-24",
+  "name": "AI日报：Seedance2.6上线即梦；腾讯混元开源 Hy4.1flash；ChatGPT 与",
+  "co": "字节",
+  "type": "开源发布",
+  "origin": "国内",
+  "src": "问财·站长之家",
+  "url": "https://www.chinaz.com/feed/1224/1797485.shtml",
+  "key": "字节|seedance2.6",
+  "status": "pending"
  }
 ]
