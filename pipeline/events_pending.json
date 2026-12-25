@@ -466,5 +466,17 @@
   "url": "https://www.chinaz.com/feed/1224/1797485.shtml",
   "key": "字节|seedance2.6",
   "status": "pending"
+ },
+ {
+  "id": "secde6d87",
+  "d": "2026-12-25",
+  "name": "OpenAI 为 ChatGPT 与 Codex 上线高保真音频生成模型，同步公布《Sound ",
+  "co": "OpenAI",
+  "type": "模型发布",
+  "origin": "海外",
+  "src": "问财·艾瑞网",
+  "url": "http://news.10jqka.com.cn/19700122/c683277153.shtml",
+  "key": "OpenAI|openai为cha",
+  "status": "pending"
  }
 ]
