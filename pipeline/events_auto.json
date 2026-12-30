@@ -90,5 +90,18 @@
   "key": "字节|字节发布seedwo",
   "auto": true,
   "review": "待复核"
+ },
+ {
+  "id": "s250b1de2",
+  "d": "2026-12-30",
+  "name": "OpenAI 押注的 1X NEO 机器人终于交付，但首批用户仅限团队亲友",
+  "co": "OpenAI",
+  "type": "产品发布",
+  "origin": "海外",
+  "src": "问财·IT之家、IT之家",
+  "url": "http://news.10jqka.com.cn/19700122/c683446245.shtml",
+  "key": "OpenAI|openai押注的1",
+  "auto": true,
+  "review": "待复核"
  }
 ]
