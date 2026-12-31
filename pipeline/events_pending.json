@@ -526,5 +526,17 @@
   "url": "https://api3.cls.cn/share/article/2473934?app=&os=ios&sv=819",
   "key": "特斯拉|cybercab",
   "status": "pending"
+ },
+ {
+  "id": "s0f611071",
+  "d": "2026-12-31",
+  "name": "家用人形机器人落地“+1”：OpenAI投资的1X交付首批产品 可靠自身算力完成任务",
+  "co": "OpenAI",
+  "type": "产品发布",
+  "origin": "海外",
+  "src": "问财·科创板日报",
+  "url": "http://news.10jqka.com.cn/19700122/c683461108.shtml",
+  "key": "OpenAI|家用人形机器人落地1",
+  "status": "pending"
  }
 ]
