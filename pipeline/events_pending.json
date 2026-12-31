@@ -108,18 +108,6 @@
   "status": "pending"
  },
  {
-  "id": "cb43e14d4",
-  "d": "2026-12-01",
-  "name": "LeCun 在 AI Dev NYC 介绍 AMI Labs 进展",
-  "co": "其他",
-  "type": "行业大会",
-  "origin": "海外",
-  "src": "催化日历",
-  "url": "",
-  "key": "",
-  "status": "pending"
- },
- {
   "id": "sead3e664",
   "d": "2026-12-09",
   "name": "T早报｜字节跳动调整组织架构；微软总裁呼吁监管AI；谷歌发布全新图像生成模型",
@@ -537,6 +525,30 @@
   "src": "问财·科创板日报",
   "url": "http://news.10jqka.com.cn/19700122/c683461108.shtml",
   "key": "OpenAI|家用人形机器人落地1",
+  "status": "pending"
+ },
+ {
+  "id": "s8d05035d",
+  "d": "2026-12-31",
+  "name": "字节 SeedWorld 世界模型发布历程与技术定位",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·https",
+  "url": "https://www.t0001.com/shma/202612/1490991.html",
+  "key": "字节|字节seedworl",
+  "status": "pending"
+ },
+ {
+  "id": "sccf94647",
+  "d": "2026-12-31",
+  "name": "特斯拉北美推送 FSD v15.2.1 更新，重点优化车速与泊车体验",
+  "co": "特斯拉",
+  "type": "车端量产或推送",
+  "origin": "海外",
+  "src": "IT之家",
+  "url": "https://www.ithome.com/1/050/521.htm",
+  "key": "特斯拉|fsdv15.2",
   "status": "pending"
  }
 ]
