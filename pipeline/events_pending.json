@@ -550,5 +550,29 @@
   "url": "https://www.ithome.com/1/050/521.htm",
   "key": "特斯拉|fsdv15.2",
   "status": "pending"
+ },
+ {
+  "id": "sd413c1d5",
+  "d": "2027-01-01",
+  "name": "OpenAI点燃机器人圈，我们开源了一套9B完整的Robot-Use Agent方案",
+  "co": "OpenAI",
+  "type": "开源发布",
+  "origin": "海外",
+  "src": "问财·新浪财经网",
+  "url": "https://t.cj.sina.com.cn/articles/view/3996876140/ee3b7d6c027018ejj",
+  "key": "OpenAI|openai点燃机器",
+  "status": "pending"
+ },
+ {
+  "id": "s52b00dc2",
+  "d": "2027-01-01",
+  "name": "字节推出可编程世界模型 SeedWorld 程序与生成分工协作",
+  "co": "字节",
+  "type": "模型发布",
+  "origin": "国内",
+  "src": "问财·OI指数日报",
+  "url": "http://www.c114.net.cn/ainews/165537.html",
+  "key": "字节|字节推出可编程世界模",
+  "status": "pending"
  }
 ]
